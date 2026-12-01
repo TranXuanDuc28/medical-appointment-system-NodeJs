@@ -512,6 +512,7 @@ test("thu tiền vãng lai: chỉ vé vãng lai đã khám xong, mỗi vé một
     const b = await makeConfirmedBooking(ctx, d1, "T1", "billbooked");
     const bt = await queue.checkIn({ bookingId: b.bookingId, actor: receptionist });
     await expectErr(billing.billWalkIn({ ticketId: bt.id, amount: 150000, actor: cashier }), "NOT_ALLOWED");
+    assert.equal(bt.booking.status, "S2", "vé trả trạng thái lịch hẹn (S2 = chưa lập đơn thuốc/hoá đơn) để giao diện nhắc bác sĩ");
 
     // Ràng buộc DB: hoá đơn phải gắn lịch hẹn hoặc vé
     await assert.rejects(db.Payment.create({ amount: 1, paymentMethod: "CASH" }), /chk_payments_subject|constraint/i);
