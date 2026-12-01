@@ -1,10 +1,9 @@
 "use strict";
+/** Người được khám (v3 pha 1). Không bắt buộc có tài khoản; tài khoản nào quản lý hồ sơ nằm ở account_patients. */
 module.exports = (sequelize, DataTypes) => {
-  const PatientProfile = sequelize.define(
-    "PatientProfile",
+  const Patient = sequelize.define(
+    "Patient",
     {
-      ownerUserId: DataTypes.BIGINT.UNSIGNED,
-      relationship: DataTypes.ENUM("SELF", "CHILD", "PARENT", "SPOUSE", "OTHER"),
       fullName: DataTypes.STRING(200),
       dateOfBirth: DataTypes.DATEONLY,
       gender: { type: DataTypes.STRING(32), field: "gender_code" },
@@ -15,10 +14,10 @@ module.exports = (sequelize, DataTypes) => {
       allergies: DataTypes.TEXT,
       chronicConditions: DataTypes.TEXT,
     },
-    { tableName: "patient_profiles", paranoid: true }
+    { tableName: "patients", paranoid: true }
   );
-  PatientProfile.associate = (models) => {
-    PatientProfile.belongsTo(models.User, { foreignKey: "ownerUserId", as: "owner" });
+  Patient.associate = (models) => {
+    Patient.hasMany(models.AccountPatient, { foreignKey: "patientId", as: "accountLinks" });
   };
-  return PatientProfile;
+  return Patient;
 };

@@ -301,9 +301,9 @@ const waitUntil = async (fn, ms = 8000) => {
       if (cleanup.overbookDoctor) await db.Schedule.destroy({ where: { doctorId: cleanup.overbookDoctor, workDate: cleanup.overbookDate, timeType: "T1" } });
       if (cleanup.rooms.length) await db.Room.destroy({ where: { id: cleanup.rooms } });
       if (uids.length) {
-        await db.PatientProfile.destroy({ where: { ownerUserId: uids }, force: true });
         await db.DoctorProfile.destroy({ where: { doctorId: uids } });
         await db.User.destroy({ where: { id: uids }, force: true });
+        await require("../src/utils/devPurge").dropOrphanPatients(db);
       }
     } catch (e) {
       problems.push(`Dọn dữ liệu lỗi: ${e.message} (kiểm tra email "load-*", phòng "LT*")`);

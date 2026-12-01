@@ -205,9 +205,9 @@ const waitFor = async (events, name, pred = () => true, ms = 4000) => {
     const allIds = [...new Set([...uids, ...guests.map((g) => g.id)])];
     if (allIds.length) {
       await db.Booking.destroy({ where: { patientId: allIds } });
-      await db.PatientProfile.destroy({ where: { ownerUserId: allIds }, force: true });
       await db.DoctorProfile.destroy({ where: { doctorId: allIds } });
       await db.User.destroy({ where: { id: allIds }, force: true });
+      await require("../src/utils/devPurge").dropOrphanPatients(db);
     }
     console.log(`\n${fail ? "❌" : "✅"} ${pass} đạt, ${fail} thất bại`);
     await db.sequelize.close();

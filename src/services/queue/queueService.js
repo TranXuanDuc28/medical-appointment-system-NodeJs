@@ -67,6 +67,60 @@ const isPriorityAge = (dob, now = new Date()) => {
   return age >= 65 || age <= 6;
 };
 
+/** Ngày sinh "YYYY-MM-DD" hợp lệ (không ở tương lai, không trước 1900); trả về chuỗi chuẩn hoá hoặc null. */
+const parseDob = (v) => {
+  if (!v) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v));
+  if (!m) return null;
+  const d = new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00+07:00`);
+  if (Number.isNaN(d.getTime()) || d.getTime() > Date.now() || Number(m[1]) < 1900) return null;
+  return `${m[1]}-${m[2]}-${m[3]}`;
+};
+
+/**
+ * Bệnh nhân vãng lai: dùng lại người đã có nếu trùng (họ tên không phân biệt hoa/thường + số điện thoại);
+ * không có SĐT thì không thể xác định trùng nên luôn tạo mới. Có ngày sinh mới thì bổ sung vào hồ sơ cũ còn thiếu.
+ */
+const findOrCreatePatient = async ({ name, phone, dob }, t) => {
+  const fullName = String(name).trim();
+  const phoneNumber = phone ? String(phone).trim() : null;
+  if (phoneNumber) {
+    const existing = await db.Patient.findOne({
+      where: { phoneNumber, [Op.and]: [db.sequelize.where(db.sequelize.fn("LOWER", db.sequelize.col("full_name")), fullName.toLowerCase())] },
+      order: [["id", "ASC"]], raw: false, transaction: t,
+    });
+    if (existing) {
+      if (dob && !existing.dateOfBirth) await existing.update({ dateOfBirth: dob }, { transaction: t });
+      return existing;
+    }
+  }
+  return db.Patient.create({ fullName, phoneNumber, dateOfBirth: dob || null }, { transaction: t });
+};
+
+/** Tìm bệnh nhân đã có theo tên hoặc số điện thoại (lễ tân chọn lại khi bệnh nhân tái khám). Tối đa 10 kết quả. */
+const searchPatients = async ({ q, actor }) => {
+  if (!has(actor, P.WALKIN)) throw forbid();
+  const term = String(q || "").trim();
+  if (term.length < 2) return [];
+  const like = `%${term.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+  const rows = await db.Patient.findAll({
+    where: { [Op.or]: [{ fullName: { [Op.like]: like } }, { phoneNumber: { [Op.like]: like } }] },
+    attributes: ["id", "fullName", "dateOfBirth", "phoneNumber"], order: [["fullName", "ASC"], ["id", "ASC"]], limit: 10, raw: true,
+  });
+  const ids = rows.map((r) => Number(r.id));
+  const visits = ids.length
+    ? await db.QueueTicket.findAll({
+        where: { patientProfileId: { [Op.in]: ids } }, attributes: ["patientProfileId", [db.sequelize.fn("COUNT", db.sequelize.col("id")), "n"], [db.sequelize.fn("MAX", db.sequelize.col("ticket_date")), "last"]],
+        group: ["patientProfileId"], raw: true,
+      })
+    : [];
+  const by = new Map(visits.map((v) => [Number(v.patientProfileId), v]));
+  return rows.map((r) => ({
+    id: Number(r.id), fullName: r.fullName, dateOfBirth: r.dateOfBirth, phoneNumber: r.phoneNumber,
+    visitCount: by.get(Number(r.id)) ? Number(by.get(Number(r.id)).n) : 0, lastVisit: by.get(Number(r.id)) ? by.get(Number(r.id)).last : null,
+  }));
+};
+
 const lockRow = (model, where, t, opts = {}) => model.findOne({ where, transaction: t, lock: t.LOCK.UPDATE, raw: false, ...opts });
 
 /** Phòng của bác sĩ: lịch làm việc (schedule.room_id) -> phòng cùng phòng khám + chuyên khoa -> phòng bất kỳ của phòng khám. */
@@ -255,7 +309,7 @@ const checkIn = async ({ bookingId, code, actor }) =>
     const booking = await lockRow(db.Booking, where, t);
     if (!booking) throw notFound("Không tìm thấy lịch hẹn");
     const profile = booking.patientProfileId
-      ? await db.PatientProfile.findOne({ where: { id: booking.patientProfileId }, attributes: ["dateOfBirth"], raw: true, transaction: t })
+      ? await db.Patient.findOne({ where: { id: booking.patientProfileId }, attributes: ["dateOfBirth"], raw: true, transaction: t })
       : null;
     if (!has(actor, P.CHECKIN) && String(booking.patientId) !== String(actor.id)) throw forbid();
     if (booking.statusId !== "S2") throw new QueueError("BOOKING_NOT_CONFIRMED", "Lịch hẹn chưa được xác nhận hoặc đã bị huỷ/hoàn tất", 409);
@@ -380,7 +434,7 @@ const suggestWalkInDoctors = async ({ specialtyId, clinicId, priority = "NORMAL"
  *  - Không có doctorId: cần specialtyId (và/hoặc clinicId) -> tự chọn bác sĩ đang trực có thời gian chờ ngắn nhất (cân bằng tải).
  *    Lý do chọn được ghi vào queue_events.payload (assignedBy/considered) để truy vết.
  */
-const createWalkIn = async ({ doctorId, specialtyId, clinicId, name, phone, priority = "NORMAL", actor }) => {
+const createWalkIn = async ({ doctorId, specialtyId, clinicId, name, phone, dateOfBirth, patientId, priority = "NORMAL", actor }) => {
   let balance = null;
   if (!doctorId) {
     if (!has(actor, P.WALKIN)) throw forbid();
@@ -397,18 +451,33 @@ const createWalkIn = async ({ doctorId, specialtyId, clinicId, name, phone, prio
   }
   return run(async (t) => {
     if (!has(actor, P.WALKIN)) throw forbid();
+    // Chọn lại một bệnh nhân đã có (tái khám) thì lấy họ tên/SĐT từ hồ sơ; còn lại phải có họ tên
+    let person = null;
+    if (patientId) {
+      person = await db.Patient.findOne({ where: { id: patientId }, raw: false, transaction: t });
+      if (!person) throw new QueueError("BAD_REQUEST", "Không tìm thấy bệnh nhân đã chọn", 400);
+      name = person.fullName;
+      phone = person.phoneNumber;
+      dateOfBirth = person.dateOfBirth;
+    }
     if (!name || String(name).trim().length < 2) throw new QueueError("BAD_REQUEST", "Thiếu họ tên bệnh nhân", 400);
+    const dob = parseDob(dateOfBirth);
+    if (dateOfBirth && !dob) throw new QueueError("BAD_REQUEST", "Ngày sinh không hợp lệ", 400);
+    // Trẻ nhỏ / người cao tuổi theo ngày sinh được ưu tiên tự động (khẩn cấp vẫn do người có quyền chọn)
+    if (priority === "NORMAL" && isPriorityAge(dob)) priority = "ELDERLY";
     if (!["NORMAL", "ELDERLY", "EMERGENCY"].includes(priority)) throw new QueueError("BAD_REQUEST", "Mức ưu tiên không hợp lệ", 400);
     if (priority === "EMERGENCY" && !has(actor, P.EMERGENCY)) throw forbid("Không có quyền ưu tiên khẩn cấp");
     const doctor = await db.DoctorProfile.findOne({ where: { doctorId }, attributes: ["doctorId"], raw: true, transaction: t });
     if (!doctor) throw new QueueError("BAD_REQUEST", "Không tìm thấy bác sĩ", 400);
+
+    if (!person) person = await findOrCreatePatient({ name, phone, dob }, t);
 
     const now = new Date();
     const ticketDate = todayDate();
     const room = await resolveRoom({ doctorId, workDate: ticketDate }, t);
     const sortAt = computeSortAt({ source: "WALK_IN", checkInAt: now, priority });
     const ticket = await createTicket(
-      { roomId: room.id, doctorId, ticketDate, shift: currentShift(now), source: "WALK_IN", priority, checkInAt: now, sortAt,
+      { roomId: room.id, doctorId, ticketDate, shift: currentShift(now), source: "WALK_IN", priority, checkInAt: now, sortAt, patientProfileId: person.id,
         walkInName: String(name).trim(), walkInPhone: phone ? String(phone).trim() : null, eventExtra: balance },
       actor, EVENT.WALK_IN, t
     );
@@ -662,7 +731,7 @@ const cancel = ({ ticketId, actor }) =>
 const TICKET_INCLUDE = [
   { model: db.Room, as: "room", attributes: ["id", "code", "name", "floor"] },
   { model: db.User, as: "doctor", attributes: ["id", "firstName", "lastName"] },
-  { model: db.PatientProfile, as: "profile", attributes: ["fullName", "dateOfBirth"], required: false },
+  { model: db.Patient, as: "profile", attributes: ["id", "fullName", "dateOfBirth", "phoneNumber"], required: false },
   {
     model: db.Booking, as: "booking", attributes: ["id", "code", "patientId", "timeType", "statusId"], required: false,
     include: [{ model: db.User, as: "patientData", attributes: ["firstName", "lastName"] }],
@@ -692,7 +761,8 @@ const publicTicket = (t, eta) => {
     ticketDate: t.ticketDate, shift: t.shift,
     room: t.room ? { id: Number(t.room.id), code: t.room.code, name: t.room.name, floor: t.room.floor } : { id: Number(t.roomId) },
     doctor: t.doctor ? { id: Number(t.doctor.id), name: `${t.doctor.firstName} ${t.doctor.lastName}`.trim() } : { id: Number(t.doctorId) },
-    patientName, booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code, status: t.booking.statusId } : null,
+    patientName, patientId: t.profile && t.profile.id ? Number(t.profile.id) : null,
+    booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code, status: t.booking.statusId } : null,
     checkInAt: t.checkInAt, calledAt: t.calledAt, startedAt: t.startedAt, finishedAt: t.finishedAt,
     callCount: t.callCount, postponedCount: t.postponedCount,
     ...(eta ? { aheadCount: eta.aheadCount, estimatedWaitMin: eta.waitMinutes, estimatedStartAt: eta.estimatedStartAt, etaBasis: eta.basis,
@@ -889,7 +959,7 @@ const assignRoom = async ({ doctorId, date, roomId }, actor) => {
 };
 
 module.exports = {
-  checkIn, createWalkIn, suggestWalkInDoctors, callTicket, callNext, startTicket, finishTicket, markNoShow, autoNoShow, transferTicket, postpone, emergency, cancel,
+  checkIn, createWalkIn, searchPatients, suggestWalkInDoctors, callTicket, callNext, startTicket, finishTicket, markNoShow, autoNoShow, transferTicket, postpone, emergency, cancel,
   getTicket, getDoctorBoard, getTriageList, getMyTickets, getRoomDisplay, getRoomSnapshot, getActiveTicketsForPush,
   listRooms, createRoom, updateRoom, assignRoom,
   // dùng cho test

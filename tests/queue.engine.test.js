@@ -77,8 +77,8 @@ const cleanup = async (ctx) => {
   if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
   await db.Room.destroy({ where: { id: created.rooms } });
   if (uids.length) {
-    await db.PatientProfile.destroy({ where: { ownerUserId: uids }, force: true });
     await db.User.destroy({ where: { id: uids }, force: true });
+    await require("../src/utils/devPurge").dropOrphanPatients(db);
   }
   void doctorIds;
 };
@@ -516,6 +516,123 @@ test("thu tiền vãng lai: chỉ vé vãng lai đã khám xong, mỗi vé một
 
     // Ràng buộc DB: hoá đơn phải gắn lịch hẹn hoặc vé
     await assert.rejects(db.Payment.create({ amount: 1, paymentMethod: "CASH" }), /chk_payments_subject|constraint/i);
+  } finally {
+    await cleanup(ctx);
+  }
+});
+
+test("bệnh nhân vãng lai là một người thật (patients): cùng tên + SĐT dùng chung hồ sơ, khác SĐT hoặc không SĐT thì tách riêng", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db } = ctx;
+  const [d1] = doctors;
+  try {
+    const t1 = await queue.createWalkIn({ doctorId: d1.id, name: "Nguyễn Văn Test", phone: "0911222333", actor: receptionist });
+    assert.ok(t1.patientId, "vé vãng lai gắn một bệnh nhân");
+    assert.equal(t1.patientName, "Nguyễn Văn Test");
+    const p = await db.Patient.findOne({ where: { id: t1.patientId }, raw: true });
+    assert.equal(p.phoneNumber, "0911222333");
+
+    // Cùng người khám lần hai (viết hoa/thường khác nhau): dùng lại đúng hồ sơ
+    const t2 = await queue.createWalkIn({ doctorId: d1.id, name: "  nguyễn văn test ", phone: "0911222333", actor: receptionist });
+    assert.equal(t2.patientId, t1.patientId, "trùng tên + SĐT -> cùng một bệnh nhân");
+    // Cùng tên khác SĐT: người khác
+    const t3 = await queue.createWalkIn({ doctorId: d1.id, name: "Nguyễn Văn Test", phone: "0900999888", actor: receptionist });
+    assert.notEqual(t3.patientId, t1.patientId);
+    // Không có SĐT: không xác định được trùng nên luôn tạo mới
+    const t4 = await queue.createWalkIn({ doctorId: d1.id, name: "Nguyễn Văn Test", actor: receptionist });
+    const t5 = await queue.createWalkIn({ doctorId: d1.id, name: "Nguyễn Văn Test", actor: receptionist });
+    assert.notEqual(t4.patientId, t5.patientId);
+    assert.equal(await db.Patient.count({ where: { id: [t1.patientId, t3.patientId, t4.patientId, t5.patientId] } }), 4);
+    // Người vãng lai không có tài khoản
+    assert.equal(await db.AccountPatient.count({ where: { patientId: t1.patientId } }), 0);
+  } finally {
+    await cleanup(ctx);
+  }
+});
+
+test("lễ tân chọn lại bệnh nhân đã có (patientId): lấy họ tên/SĐT/ngày sinh từ hồ sơ, không tạo người mới", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db } = ctx;
+  const [d1] = doctors;
+  try {
+    const first = await queue.createWalkIn({ doctorId: d1.id, name: "Trần Thị Tái Khám", phone: "0988111222", dateOfBirth: "1950-04-04", actor: receptionist });
+    const before = await db.Patient.count();
+    const again = await queue.createWalkIn({ doctorId: d1.id, patientId: first.patientId, name: "tên gõ sai bị bỏ qua", phone: "0000", actor: receptionist });
+    assert.equal(again.patientId, first.patientId);
+    assert.equal(again.patientName, "Trần Thị Tái Khám", "dùng họ tên của hồ sơ, không dùng giá trị gõ lại");
+    assert.equal(await db.Patient.count(), before, "không tạo bệnh nhân mới");
+    assert.equal(again.priority, "ELDERLY", "ngày sinh trong hồ sơ vẫn cho ưu tiên cao tuổi");
+    await expectErr(queue.createWalkIn({ doctorId: d1.id, patientId: 987654321, actor: receptionist }), "BAD_REQUEST");
+  } finally {
+    await cleanup(ctx);
+  }
+});
+
+test("ngày sinh quyết định ưu tiên tự động cho vãng lai (>=65 hoặc <=6 tuổi); ngày sinh sai bị từ chối; khẩn cấp vẫn cần quyền", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db } = ctx;
+  const [d1] = doctors;
+  const yearsAgo = (n) => { const d = new Date(Date.now() - n * 365.25 * 86400000); return d.toISOString().slice(0, 10); };
+  try {
+    assert.equal((await queue.createWalkIn({ doctorId: d1.id, name: "Cụ Già", dateOfBirth: yearsAgo(72), actor: receptionist })).priority, "ELDERLY");
+    assert.equal((await queue.createWalkIn({ doctorId: d1.id, name: "Bé Con", dateOfBirth: yearsAgo(3), actor: receptionist })).priority, "ELDERLY", "trẻ nhỏ cũng được ưu tiên");
+    assert.equal((await queue.createWalkIn({ doctorId: d1.id, name: "Người Lớn", dateOfBirth: yearsAgo(35), actor: receptionist })).priority, "NORMAL");
+    const withDob = await queue.createWalkIn({ doctorId: d1.id, name: "Có Ngày Sinh", phone: "0977000111", dateOfBirth: "1990-01-01", actor: receptionist });
+    assert.equal((await db.Patient.findOne({ where: { id: withDob.patientId }, raw: true })).dateOfBirth, "1990-01-01");
+    // Lần sau cùng người (tên + SĐT) được bổ sung ngày sinh nếu hồ sơ còn thiếu
+    const noDob = await queue.createWalkIn({ doctorId: d1.id, name: "Thiếu Ngày Sinh", phone: "0977000222", actor: receptionist });
+    await queue.createWalkIn({ doctorId: d1.id, name: "Thiếu Ngày Sinh", phone: "0977000222", dateOfBirth: "1980-02-02", actor: receptionist });
+    assert.equal((await db.Patient.findOne({ where: { id: noDob.patientId }, raw: true })).dateOfBirth, "1980-02-02");
+
+    await expectErr(queue.createWalkIn({ doctorId: d1.id, name: "Sai Ngày", dateOfBirth: "không-phải-ngày", actor: receptionist }), "BAD_REQUEST");
+    await expectErr(queue.createWalkIn({ doctorId: d1.id, name: "Tương Lai", dateOfBirth: "2999-01-01", actor: receptionist }), "BAD_REQUEST");
+    await expectErr(queue.createWalkIn({ doctorId: d1.id, name: "Quá Xưa", dateOfBirth: "1800-01-01", actor: receptionist }), "BAD_REQUEST");
+  } finally {
+    await cleanup(ctx);
+  }
+});
+
+test("tìm bệnh nhân đã có theo tên hoặc SĐT: kèm số lần khám và lần khám gần nhất; chỉ người có quyền đăng ký vãng lai", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, nurse, db } = ctx;
+  const [d1] = doctors;
+  try {
+    const p = await queue.createWalkIn({ doctorId: d1.id, name: "Phạm Tìm Kiếm Độc Nhất", phone: "0955123456", actor: receptionist });
+    await queue.createWalkIn({ doctorId: d1.id, name: "Phạm Tìm Kiếm Độc Nhất", phone: "0955123456", actor: receptionist });
+
+    const byName = await queue.searchPatients({ q: "tìm kiếm độc nhất", actor: receptionist });
+    assert.equal(byName.length, 1);
+    assert.equal(byName[0].id, p.patientId);
+    assert.equal(byName[0].visitCount, 2, "đã khám 2 lần");
+    assert.ok(byName[0].lastVisit, "có ngày khám gần nhất");
+    const byPhone = await queue.searchPatients({ q: "0955123456", actor: receptionist });
+    assert.equal(byPhone.length, 1);
+    assert.deepEqual(await queue.searchPatients({ q: "a", actor: receptionist }), [], "từ khoá quá ngắn -> không tìm");
+    assert.deepEqual(await queue.searchPatients({ q: "%", actor: receptionist }), [], "ký tự đại diện không được dùng để quét toàn bộ");
+    assert.ok((await queue.searchPatients({ q: "Phạm", actor: receptionist })).length <= 10, "tối đa 10 kết quả");
+    // Điều dưỡng không có quyền đăng ký vãng lai -> không tìm được (dữ liệu cá nhân)
+    await expectErr(queue.searchPatients({ q: "Phạm", actor: nurse }), "FORBIDDEN");
+    void db;
+  } finally {
+    await cleanup(ctx);
+  }
+});
+
+test("bệnh nhân đặt lịch cũng là một patients có liên kết SELF với tài khoản; vé check-in trả đúng patientId và họ tên", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db } = ctx;
+  const [d1] = doctors;
+  try {
+    const b = await makeConfirmedBooking(ctx, d1, "T1", "p1link");
+    const link = await db.AccountPatient.findOne({ where: { userId: b.patient.id, relationship: "SELF" }, raw: true });
+    assert.ok(link, "đặt lịch tạo liên kết SELF");
+    const person = await db.Patient.findOne({ where: { id: link.patientId }, raw: true });
+    assert.match(person.fullName, /Test p1link/);
+    const t = await queue.checkIn({ bookingId: b.bookingId, actor: receptionist });
+    assert.equal(t.patientId, Number(link.patientId));
+    assert.match(t.patientName, /Test p1link/);
+    // Mỗi tài khoản đúng một hồ sơ SELF (ràng buộc của CSDL)
+    await assert.rejects(db.AccountPatient.create({ userId: b.patient.id, patientId: (await db.Patient.create({ fullName: "Người Khác" })).id, relationship: "SELF" }), /Duplicate|unique/i);
   } finally {
     await cleanup(ctx);
   }

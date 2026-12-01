@@ -24,7 +24,7 @@ module.exports = (sequelize, DataTypes) => {
     const ref = { targetKey: "keyMap", constraints: false };
     Booking.belongsTo(models.User, { foreignKey: "patientId", targetKey: "id", as: "patientData" });
     Booking.belongsTo(models.User, { foreignKey: "doctorId", targetKey: "id", as: "doctorData" });
-    Booking.belongsTo(models.PatientProfile, { foreignKey: "patientProfileId", as: "patientProfile" });
+    Booking.belongsTo(models.Patient, { foreignKey: "patientProfileId", as: "patientProfile" }); // cột đổi tên thành patient_id ở pha 3
     Booking.belongsTo(models.AllCode, { foreignKey: "timeType", as: "timeTypeDataPatient", ...ref });
     Booking.belongsTo(models.AllCode, { foreignKey: "statusId", as: "statusDataPatient", ...ref });
     Booking.belongsTo(models.DoctorProfile, { foreignKey: "doctorId", targetKey: "doctorId", as: "doctorInforData", constraints: false });

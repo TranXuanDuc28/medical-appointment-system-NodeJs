@@ -153,15 +153,17 @@ const createBooking = async (data) => {
     }
 
     // 3b. Hồ sơ người được khám: mỗi tài khoản có đúng 1 hồ sơ SELF (DB đảm bảo UNIQUE)
-    let profile = await db.PatientProfile.findOne({
-      where: { ownerUserId: user.id, relationship: "SELF" }, transaction: t, raw: false,
+    let selfLink = await db.AccountPatient.findOne({
+      where: { userId: user.id, relationship: "SELF" }, transaction: t, raw: false,
     });
-    if (!profile) {
-      profile = await db.PatientProfile.create(
-        { ownerUserId: user.id, relationship: "SELF", ...profileFields },
+    if (!selfLink) {
+      const person = await db.Patient.create(profileFields, { transaction: t });
+      selfLink = await db.AccountPatient.create(
+        { userId: user.id, patientId: person.id, relationship: "SELF" },
         { transaction: t }
       );
     }
+    const profile = { id: selfLink.patientId };
 
     // 4. Chặn trùng giờ: cùng bệnh nhân không giữ 2 lịch cùng ngày + khung giờ (bất kỳ bác sĩ)
     const clash = await db.Booking.findOne({

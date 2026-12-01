@@ -119,6 +119,7 @@ const teardown = async (ctx) => {
   if (undo.created.length) await db.Schedule.destroy({ where: { id: undo.created } });
   await db.Room.destroy({ where: { id: undo.rooms } });
   if (undo.users.length) await db.User.destroy({ where: { id: undo.users }, force: true });
+  await require("../src/utils/devPurge").dropOrphanPatients(db);
   await db.Specialty.destroy({ where: { id: undo.specialtyId } });
 };
 

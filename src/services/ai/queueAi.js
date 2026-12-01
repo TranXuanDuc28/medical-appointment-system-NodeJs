@@ -48,7 +48,7 @@ const buildItems = async (tickets, { doctorId, avgMinutes }) => {
   const profileIds = tickets.map((t) => t.patientProfileId).filter(Boolean);
   const bookingIds = tickets.map((t) => t.bookingId).filter(Boolean);
   const [profiles, intakes] = await Promise.all([
-    profileIds.length ? db.PatientProfile.findAll({ where: { id: profileIds }, attributes: ["id", "dateOfBirth", "gender", "chronicConditions"], raw: true }) : [],
+    profileIds.length ? db.Patient.findAll({ where: { id: profileIds }, attributes: ["id", "dateOfBirth", "gender", "chronicConditions"], raw: true }) : [],
     bookingIds.length ? db.SymptomIntake.findAll({ where: { bookingId: bookingIds }, attributes: ["bookingId", "severity"], raw: true }) : [],
   ]);
   const profileBy = new Map(profiles.map((p) => [String(p.id), p]));
