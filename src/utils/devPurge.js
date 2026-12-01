@@ -6,7 +6,7 @@
 const dropOrphanPatients = (db) =>
   db.sequelize.query(`DELETE p FROM patients p
       LEFT JOIN account_patients a ON a.patient_id = p.id
-      LEFT JOIN queue_tickets t ON t.patient_profile_id = p.id
+      LEFT JOIN visits t ON t.patient_id = p.id
       LEFT JOIN appointments b ON b.patient_id = p.id
       LEFT JOIN medical_records m ON m.patient_profile_id = p.id
      WHERE a.id IS NULL AND t.id IS NULL AND b.id IS NULL AND m.id IS NULL`);

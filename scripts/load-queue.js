@@ -13,7 +13,7 @@
  *   3. Phục vụ: mỗi bác sĩ gọi số -> bắt đầu -> hoàn thành lần lượt hết hàng, các phòng chạy song song.
  *      Đo (a) độ trễ HTTP, (b) từ lúc bấm "Gọi số" đến khi TV nhận TICKET_CALLED, (c) đến khi điện thoại bệnh nhân
  *      nhận TICKET_CALLED, (d) đến khi bệnh nhân cuối hàng nhận ETA mới (QUEUE_TICKET_UPDATED) = đẩy tin tới cả hàng.
- *   4. Kiểm tra DB: mọi vé DONE, không trùng số, nhật ký đủ. Dọn sạch dữ liệu.
+ *   4. Kiểm tra DB: mọi vé COMPLETED, không trùng số, nhật ký đủ. Dọn sạch dữ liệu.
  *
  * Tiêu chí đạt (đối chiếu DanhGia_NangCap_HeThong.md D2): 0 lỗi HTTP/socket, 0 overbooking, 0 trùng số,
  * p95 "gọi số -> TV/điện thoại" < 1000 ms. Kết quả in ra bảng và ghi JSON nếu có OUT=<đường dẫn>.
@@ -213,7 +213,7 @@ const waitUntil = async (fn, ms = 8000) => {
       else ciErr.push({ status: r.status, body: JSON.stringify(r.body).slice(0, 150) });
     }));
     const ciTotal = now() - t0ci;
-    const tickets = await db.QueueTicket.findAll({ where: { roomId: cleanup.rooms }, attributes: ["id", "roomId", "seq", "shift", "status"], raw: true });
+    const tickets = await db.Visit.findAll({ where: { roomId: cleanup.rooms }, attributes: ["id", "roomId", "seq", "shift", "status"], raw: true });
     const seqKeys = tickets.map((t) => `${t.roomId}:${t.shift}:${t.seq}`);
     const dupSeq = seqKeys.length - new Set(seqKeys).size;
     R.checkIn = { requests: N, ok: N - ciErr.length, errors: ciErr.length, totalMs: Math.round(ciTotal), throughputPerSec: Math.round((N / ciTotal) * 1000 * 10) / 10, latencyMs: stats(ciMs), ticketsInDb: tickets.length, duplicateSeq: dupSeq, perRoom: doctors.map((d) => d.tickets.length) };
@@ -263,11 +263,11 @@ const waitUntil = async (fn, ms = 8000) => {
     if (svcErr.length) problems.push(`${svcErr.length} lỗi khi phục vụ: ${JSON.stringify(svcErr[0])}`);
 
     /* ---------- 4. Kiểm tra DB ---------- */
-    const final = await db.QueueTicket.findAll({ where: { roomId: cleanup.rooms }, attributes: ["id", "status"], raw: true });
-    const notDone = final.filter((t) => t.status !== "DONE").length;
+    const final = await db.Visit.findAll({ where: { roomId: cleanup.rooms }, attributes: ["id", "status"], raw: true });
+    const notDone = final.filter((t) => t.status !== "COMPLETED").length;
     const evCount = await db.QueueEvent.count({ where: { ticketId: final.map((t) => t.id) } });
     R.db = { tickets: final.length, notDone, events: evCount, expectedMinEvents: final.length * 4 };
-    if (notDone) problems.push(`${notDone} vé chưa DONE`);
+    if (notDone) problems.push(`${notDone} vé chưa COMPLETED`);
     if (evCount < final.length * 4) problems.push(`Nhật ký thiếu: ${evCount} < ${final.length * 4}`);
     const sockErr = [...patients, ...doctors, ...doctors.map((d) => d.tv)].reduce((a, o) => a + (o.sock ? o.sock.errors.length : 0), 0);
     if (sockErr) problems.push(`${sockErr} sự kiện ERROR trên socket`);
@@ -283,13 +283,13 @@ const waitUntil = async (fn, ms = 8000) => {
     sockets.forEach((s) => { try { s.close(); } catch (_) { /* đã đóng */ } });
     /* ---------- Dọn dữ liệu tạm ---------- */
     try {
-      const tk = cleanup.rooms.length ? await db.QueueTicket.findAll({ where: { roomId: cleanup.rooms }, attributes: ["id"], raw: true }) : [];
+      const tk = cleanup.rooms.length ? await db.Visit.findAll({ where: { roomId: cleanup.rooms }, attributes: ["id"], raw: true }) : [];
       if (tk.length) await db.QueueEvent.destroy({ where: { ticketId: tk.map((t) => t.id) } });
       if (tk.length) {
         const ids = tk.map((t) => t.id);
         for (const m of ["AiPrediction"]) if (db[m]) await db[m].destroy({ where: { ticketId: ids } }).catch(() => {});
       }
-      if (cleanup.rooms.length) await db.QueueTicket.destroy({ where: { roomId: cleanup.rooms } });
+      if (cleanup.rooms.length) await db.Visit.destroy({ where: { roomId: cleanup.rooms } });
       const guests = await db.User.findAll({ where: { email: { [db.Sequelize.Op.like]: "load-%" } }, attributes: ["id"], raw: true, paranoid: false });
       const uids = [...new Set([...cleanup.users, ...guests.map((g) => g.id)])];
       if (uids.length) {
@@ -321,7 +321,7 @@ const waitUntil = async (fn, ms = 8000) => {
       console.log(`Phục vụ     : ${R.service.tickets} vé trong ${R.service.totalMs} ms, lỗi ${R.service.errors}`);
       for (const [n, s] of [["HTTP gọi số", R.service.callHttpMs], ["HTTP bắt đầu khám", R.service.startHttpMs], ["HTTP hoàn thành", R.service.finishHttpMs], ["Gọi số -> TV nhận sự kiện", R.service.callToTvMs], ["Gọi số -> điện thoại bệnh nhân", R.service.callToPatientMs], ["Gọi số -> ETA tới cuối hàng", R.service.callToQueueFanoutMs]]) console.log("  " + row(n + " (ms)", s));
     }
-    if (R.db) console.log(`DB          : ${R.db.tickets} vé, chưa DONE ${R.db.notDone}, nhật ký ${R.db.events} (>= ${R.db.expectedMinEvents})`);
+    if (R.db) console.log(`DB          : ${R.db.tickets} vé, chưa COMPLETED ${R.db.notDone}, nhật ký ${R.db.events} (>= ${R.db.expectedMinEvents})`);
     console.log(R.passed ? `\n✅ ĐẠT (p95 < ${THRESHOLD_MS} ms, 0 lỗi)` : `\n❌ KHÔNG ĐẠT:\n - ${problems.join("\n - ")}`);
     if (process.env.OUT) fs.writeFileSync(process.env.OUT, JSON.stringify(R, null, 2));
     await db.sequelize.close();

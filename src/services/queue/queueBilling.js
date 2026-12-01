@@ -2,7 +2,7 @@
  * THU TIỀN CHO BỆNH NHÂN VÃNG LAI.
  * Bệnh nhân đặt lịch được thu qua luồng cũ (lịch hẹn S3 -> S6 -> S5, có đơn thuốc). Bệnh nhân vãng lai không có lịch hẹn
  * nên hoá đơn gắn với VÉ hàng đợi (payments.queue_ticket_id). Quy tắc:
- *  - chỉ vé vãng lai đã khám xong (DONE); vé đặt lịch đi theo luồng cũ (NOT_ALLOWED)
+ *  - chỉ vé vãng lai đã khám xong (COMPLETED); vé đặt lịch đi theo luồng cũ (NOT_ALLOWED)
  *  - mỗi vé một hoá đơn (ALREADY nếu thu lần hai); thu tại quầy nên ghi đã thanh toán ngay
  *  - số tiền gợi ý = giá khám của bác sĩ, thu ngân chỉnh được; quyền payment:confirm (xem: payment:read)
  */
@@ -19,14 +19,15 @@ const METHODS = ["CASH", "TRANSFER", "CARD"];
 const ticketInclude = () => [
   { model: db.Room, as: "room", attributes: ["id", "code", "name"] },
   { model: db.User, as: "doctor", attributes: ["id", "firstName", "lastName"] },
+  { model: db.Patient, as: "profile", attributes: ["fullName", "phoneNumber"], required: false },
 ];
 
 /** Vé vãng lai đã khám xong của một ngày, kèm hoá đơn (nếu đã thu) và số tiền gợi ý. Chưa thu xếp trước. */
 const listWalkInBills = async ({ date, actor }) => {
   if (!has(actor, "payment:read")) throw forbid();
   const ticketDate = date || todayDate();
-  const rows = await db.QueueTicket.findAll({
-    where: { ticketDate, source: "WALK_IN", status: "DONE" }, include: ticketInclude(), order: [["finishedAt", "ASC"], ["id", "ASC"]], raw: false,
+  const rows = await db.Visit.findAll({
+    where: { ticketDate, source: "WALK_IN", status: "COMPLETED" }, include: ticketInclude(), order: [["finishedAt", "ASC"], ["id", "ASC"]], raw: false,
   }).then((r) => r.map((x) => x.get({ plain: true })));
   const ids = rows.map((t) => t.id);
   const pays = ids.length ? await db.Payment.findAll({ where: { queueTicketId: { [Op.in]: ids } }, raw: true }) : [];
@@ -37,7 +38,7 @@ const listWalkInBills = async ({ date, actor }) => {
   for (const t of rows) {
     const pay = payOf.get(Number(t.id));
     out.push({
-      ticketId: Number(t.id), displayNo: t.displayNo, patientName: t.walkInName, phone: t.walkInPhone || null,
+      ticketId: Number(t.id), displayNo: t.displayNo, patientName: t.profile ? t.profile.fullName : null, phone: (t.profile && t.profile.phoneNumber) || null,
       room: t.room ? { id: Number(t.room.id), name: t.room.name } : null,
       doctorName: t.doctor ? `${t.doctor.firstName} ${t.doctor.lastName}`.trim() : null,
       finishedAt: t.finishedAt,
@@ -58,10 +59,10 @@ const billWalkIn = async ({ ticketId, amount, method = "CASH", actor }) => {
   if (!METHODS.includes(method)) throw new QueueError("BAD_REQUEST", `Hình thức thanh toán không hợp lệ (${METHODS.join(", ")})`, 400);
 
   return db.sequelize.transaction(async (t) => {
-    const ticket = await db.QueueTicket.findOne({ where: { id: ticketId }, transaction: t, lock: t.LOCK.UPDATE, raw: true });
+    const ticket = await db.Visit.findOne({ where: { id: ticketId }, transaction: t, lock: t.LOCK.UPDATE, raw: true });
     if (!ticket) throw new QueueError("NOT_FOUND", "Không tìm thấy vé", 404);
     if (ticket.source !== "WALK_IN" || ticket.bookingId) throw new QueueError("NOT_ALLOWED", "Vé đặt lịch được thu qua luồng thanh toán lịch hẹn, không thu ở đây", 409);
-    if (ticket.status !== "DONE") throw new QueueError("INVALID_TRANSITION", "Chỉ thu tiền sau khi bệnh nhân đã khám xong", 409);
+    if (ticket.status !== "COMPLETED") throw new QueueError("INVALID_TRANSITION", "Chỉ thu tiền sau khi bệnh nhân đã khám xong", 409);
     if (await db.Payment.count({ where: { queueTicketId: ticket.id }, transaction: t })) throw new QueueError("ALREADY", "Vé này đã được thu tiền", 409);
     const who = await db.User.findOne({ where: { id: actor.id }, attributes: ["firstName", "lastName"], raw: true, transaction: t });
     const payment = await db.Payment.create({

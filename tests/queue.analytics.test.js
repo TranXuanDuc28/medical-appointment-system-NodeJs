@@ -89,18 +89,31 @@ const setup = async () => {
   undo.users.push(staff.id);
   const actor = { id: Number(staff.id), permissions: new Set(DEFAULT_ROLE_PERMISSIONS.R5) };
 
-  const mkTicket = (seq, o) =>
-    db.QueueTicket.create({
+  const reasonFor = (p) => (!p || p === "NORMAL" ? null : p === "EMERGENCY" ? "CRITICAL" : "OTHER_PRIORITY");
+  const apps = [];
+  const mkAppointment = async (date, seq) => {
+    const tc = ["T1", "T2", "T3", "T5", "T6"][seq % 5];
+    const [sch, made] = await db.Schedule.findOrCreate({ where: { doctorId: profile.doctorId, workDate: date, timeType: tc }, defaults: { maxNumber: 10, currentNumber: 0, status: "available", roomId: room.id }, raw: false });
+    if (made) undo.createdSchedules.push(sch.id);
+    const ap = await db.Appointment.create({ code: `QA${Date.now() % 1e7}${seq}`.slice(0, 16), doctorId: profile.doctorId, workDate: date, timeType: tc, bookedByUserId: staff.id, status: "CONFIRMED", source: "ONLINE" });
+    apps.push(ap.id);
+    return ap.id;
+  };
+  const mkTicket = async (seq, o) =>
+    db.Visit.create({
+      patientProfileId: (await db.Patient.create({ fullName: `Bệnh nhân ${seq}` })).id, bookingId: o.source === "APPOINTMENT" ? await mkAppointment(o.date, seq) : null, priorityReasonCode: reasonFor(o.priority),
       roomId: room.id, doctorId: profile.doctorId, ticketDate: o.date, shift: o.shift || "MORNING", seq, displayNo: `QA-${String(seq).padStart(3, "0")}`,
-      source: o.source || "WALK_IN", priority: o.priority || "NORMAL", status: o.status, walkInName: `Bệnh nhân ${seq}`,
+      source: o.source || "WALK_IN", priority: o.priority || "NORMAL", status: o.status,
       checkInAt: o.checkIn || null, startedAt: o.start || null, finishedAt: o.finish || null, callCount: 0, postponedCount: 0, sortAt: o.checkIn || new Date(),
     });
   const T = (d, hhmm) => new Date(`${d}T${hhmm}:00+07:00`);
 
   const cleanup = async () => {
-    const t = await db.QueueTicket.findAll({ where: { roomId: undo.rooms }, attributes: ["id"], raw: true });
+    const t = await db.Visit.findAll({ where: { roomId: undo.rooms }, attributes: ["id"], raw: true });
     if (t.length) await db.QueueEvent.destroy({ where: { ticketId: t.map((x) => x.id) } });
-    await db.QueueTicket.destroy({ where: { roomId: undo.rooms } });
+    await db.Visit.destroy({ where: { roomId: undo.rooms } });
+    if (apps.length) await db.Appointment.destroy({ where: { id: apps } });
+    await require("../src/utils/devPurge").dropOrphanPatients(db);
     if (undo.createdSchedules.length) await db.Schedule.destroy({ where: { id: undo.createdSchedules } });
     for (const s of undo.schedules) await db.Schedule.update({ roomId: s.roomId, status: s.status }, { where: { id: s.id } });
     await db.Room.destroy({ where: { id: undo.rooms } });
@@ -113,14 +126,14 @@ test("getStats: tổng, tỉ lệ vắng, thời gian chờ/khám trung bình, t
   const s = await setup();
   try {
     const d1 = "2031-06-10", d2 = "2031-06-11";
-    // Ngày 1: 3 ca DONE (chờ 10/20/30', khám 10/20/30') + 1 vắng + 1 huỷ; 1 hẹn trước, còn lại vãng lai; 1 khẩn cấp, 1 cao tuổi
-    await s.mkTicket(1, { date: d1, status: "DONE", source: "BOOKED", checkIn: s.T(d1, "08:00"), start: s.T(d1, "08:10"), finish: s.T(d1, "08:20") });
-    await s.mkTicket(2, { date: d1, status: "DONE", priority: "EMERGENCY", checkIn: s.T(d1, "08:00"), start: s.T(d1, "08:20"), finish: s.T(d1, "08:40") });
-    await s.mkTicket(3, { date: d1, status: "DONE", priority: "ELDERLY", checkIn: s.T(d1, "08:00"), start: s.T(d1, "08:30"), finish: s.T(d1, "09:00") });
+    // Ngày 1: 3 ca COMPLETED (chờ 10/20/30', khám 10/20/30') + 1 vắng + 1 huỷ; 1 hẹn trước, còn lại vãng lai; 1 khẩn cấp, 1 cao tuổi
+    await s.mkTicket(1, { date: d1, status: "COMPLETED", source: "APPOINTMENT", checkIn: s.T(d1, "08:00"), start: s.T(d1, "08:10"), finish: s.T(d1, "08:20") });
+    await s.mkTicket(2, { date: d1, status: "COMPLETED", priority: "EMERGENCY", checkIn: s.T(d1, "08:00"), start: s.T(d1, "08:20"), finish: s.T(d1, "08:40") });
+    await s.mkTicket(3, { date: d1, status: "COMPLETED", priority: "PRIORITY", checkIn: s.T(d1, "08:00"), start: s.T(d1, "08:30"), finish: s.T(d1, "09:00") });
     await s.mkTicket(4, { date: d1, status: "NO_SHOW", checkIn: s.T(d1, "08:00") });
     await s.mkTicket(5, { date: d1, status: "CANCELLED", checkIn: s.T(d1, "08:00") });
-    // Ngày 2: 1 ca DONE (chờ 5', khám 15')
-    await s.mkTicket(1, { date: d2, status: "DONE", checkIn: s.T(d2, "09:00"), start: s.T(d2, "09:05"), finish: s.T(d2, "09:20") });
+    // Ngày 2: 1 ca COMPLETED (chờ 5', khám 15')
+    await s.mkTicket(1, { date: d2, status: "COMPLETED", checkIn: s.T(d2, "09:00"), start: s.T(d2, "09:05"), finish: s.T(d2, "09:20") });
 
     const st = await analytics.getStats({ from: d1, to: d2, clinicId: Number(s.profile.clinicId) });
     assert.equal(st.days, 2);
@@ -165,7 +178,7 @@ test("getHeatmap (ngày khác hôm nay): có số liệu phòng, không có màu
   const s = await setup();
   try {
     const d = "2031-06-10";
-    await s.mkTicket(1, { date: d, status: "DONE", checkIn: s.T(d, "08:00"), start: s.T(d, "08:10"), finish: s.T(d, "08:30") });
+    await s.mkTicket(1, { date: d, status: "COMPLETED", checkIn: s.T(d, "08:00"), start: s.T(d, "08:10"), finish: s.T(d, "08:30") });
     await s.mkTicket(2, { date: d, status: "NO_SHOW", checkIn: s.T(d, "08:00") });
     const h = await analytics.getHeatmap({ date: d, clinicId: Number(s.profile.clinicId) });
     assert.equal(h.live, false);

@@ -113,7 +113,7 @@ const cleanup = async (ctx) => {
   // Gồm cả vé còn sót từ lần chạy trước bị ngắt giữa chừng (theo phòng của lần này HOẶC theo lịch hẹn của user test)
   const testBookings = uids.length ? await db.Appointment.findAll({ where: { bookedByUserId: uids }, attributes: ["id"], raw: true }) : [];
   const { Op } = db.Sequelize;
-  const tickets = await db.QueueTicket.findAll({
+  const tickets = await db.Visit.findAll({
     where: { [Op.or]: [{ roomId: created.rooms }, ...(testBookings.length ? [{ bookingId: testBookings.map((b) => b.id) }] : [])] },
     attributes: ["id"], raw: true,
   });
@@ -121,7 +121,7 @@ const cleanup = async (ctx) => {
     const ids = tickets.map((t) => t.id);
     await db.QueueEvent.destroy({ where: { ticketId: ids } });
     await db.AiPrediction.destroy({ where: { ticketId: ids } });
-    await db.QueueTicket.destroy({ where: { id: ids } });
+    await db.Visit.destroy({ where: { id: ids } });
   }
   if (uids.length) {
     await db.SymptomIntake.destroy({ where: { userId: uids } });
@@ -187,7 +187,7 @@ test("AI hoạt động: ETA dùng AI theo lô, ghi triệu chứng/dự đoán/
     const items = ai.state.bodies.flatMap((x) => x.items);
     const severeItem = items.find((it) => it.severity === "SEVERE");
     assert.ok(severeItem, "đặc trưng severity được gửi sang AI");
-    assert.equal(severeItem.source, "BOOKED");
+    assert.equal(severeItem.source, "APPOINTMENT");
     assert.ok(typeof severeItem.department === "string" && severeItem.department.length > 2);
     assert.ok(items.some((it) => it.source === "WALK_IN" && !("severity" in it)), "vãng lai chưa khai mức nặng thì không gửi (AI tự dùng mặc định)");
     assert.ok(items.every((it) => it.hour_of_day >= 5 && it.hour_of_day <= 22 && Number.isInteger(it.queue_length)));
@@ -270,7 +270,7 @@ test("AI chết / sai: hàng đợi vẫn chạy bình thường, ETA dùng dự
     // Toàn bộ vòng đời vẫn khám được
     const c = await queue.callNext({ actor: d1.actor });
     await queue.startTicket({ ticketId: c.id, actor: d1.actor });
-    assert.equal((await queue.finishTicket({ ticketId: c.id, actor: d1.actor })).status, "DONE");
+    assert.equal((await queue.finishTicket({ ticketId: c.id, actor: d1.actor })).status, "COMPLETED");
   } finally {
     await cleanup(ctx);
   }

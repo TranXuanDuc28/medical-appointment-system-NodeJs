@@ -36,10 +36,10 @@ test("projectWalkInWait: tính phần còn lại của ca đang khám", async ()
   assert.equal(r.waitMin, 6); // 10 - 4 đã khám
 });
 
-test("projectWalkInWait: ELDERLY vượt người thường đến muộn hơn 30 phút; EMERGENCY vượt tất cả", async () => {
+test("projectWalkInWait: PRIORITY vượt người thường đến muộn hơn 30 phút; EMERGENCY vượt tất cả", async () => {
   const queue = [waiting(1, -10), waiting(2, -5)];
   assert.equal((await projectWalkInWait(queue, 10, { now: NOW, priority: "NORMAL" })).waitMin, 20);
-  assert.equal((await projectWalkInWait(queue, 10, { now: NOW, priority: "ELDERLY" })).waitMin, 0); // sortAt = now-30 < -10
+  assert.equal((await projectWalkInWait(queue, 10, { now: NOW, priority: "PRIORITY" })).waitMin, 0); // sortAt = now-30 < -10
   assert.equal((await projectWalkInWait(queue, 10, { now: NOW, priority: "EMERGENCY" })).waitMin, 0);
 });
 
@@ -113,9 +113,9 @@ const setup = async () => {
 
 const teardown = async (ctx) => {
   const { db, undo } = ctx;
-  const tickets = await db.QueueTicket.findAll({ where: { roomId: undo.rooms }, attributes: ["id"], raw: true });
+  const tickets = await db.Visit.findAll({ where: { roomId: undo.rooms }, attributes: ["id"], raw: true });
   if (tickets.length) await db.QueueEvent.destroy({ where: { ticketId: tickets.map((t) => t.id) } });
-  await db.QueueTicket.destroy({ where: { roomId: undo.rooms } });
+  await db.Visit.destroy({ where: { roomId: undo.rooms } });
   if (undo.created.length) await db.Schedule.destroy({ where: { id: undo.created } });
   await db.Room.destroy({ where: { id: undo.rooms } });
   if (undo.users.length) await db.User.destroy({ where: { id: undo.users }, force: true });

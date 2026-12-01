@@ -46,13 +46,13 @@ const assert = require("node:assert/strict");
     console.log("OK: backend <-> AI Service thật hoạt động");
   } finally {
     const { Op } = db.Sequelize;
-    const tickets = await db.QueueTicket.findAll({ where: { roomId: created.rooms }, attributes: ["id"], raw: true });
+    const tickets = await db.Visit.findAll({ where: { roomId: created.rooms }, attributes: ["id"], raw: true });
     const ids = tickets.map((x) => x.id);
     if (ids.length) {
       await new Promise((r) => setTimeout(r, 500)); // chờ ghi ai_predictions bất đồng bộ
       await db.QueueEvent.destroy({ where: { ticketId: ids } });
       await db.AiPrediction.destroy({ where: { ticketId: ids } });
-      await db.QueueTicket.destroy({ where: { id: ids } });
+      await db.Visit.destroy({ where: { id: ids } });
     }
     if (created.rooms.length) await db.Room.destroy({ where: { id: created.rooms } });
     if (created.users.length) await db.User.destroy({ where: { id: created.users }, force: true });

@@ -36,7 +36,7 @@ const recordInitial = async (eta) => {
 
 /** Gọi khi ca khám HOÀN THÀNH: điền thời lượng thực tế và thời gian chờ thực tế. */
 const recordActual = async (ticketId) => {
-  const t = await db.QueueTicket.findOne({ where: { id: ticketId }, attributes: ["checkInAt", "startedAt", "finishedAt"], raw: true });
+  const t = await db.Visit.findOne({ where: { id: ticketId }, attributes: ["checkInAt", "startedAt", "finishedAt"], raw: true });
   if (!t || !t.startedAt || !t.finishedAt) return 0;
   const actualDuration = Math.max((new Date(t.finishedAt) - new Date(t.startedAt)) / 60000, 0);
   const actualWait = t.checkInAt ? Math.max((new Date(t.startedAt) - new Date(t.checkInAt)) / 60000, 0) : null;

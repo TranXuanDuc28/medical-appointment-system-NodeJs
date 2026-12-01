@@ -55,9 +55,9 @@ const setup = async () => {
 
 const teardown = async (ctx) => {
   const { db, undo } = ctx;
-  const tickets = await db.QueueTicket.findAll({ where: { roomId: undo.rooms }, attributes: ["id"], raw: true });
+  const tickets = await db.Visit.findAll({ where: { roomId: undo.rooms }, attributes: ["id"], raw: true });
   if (tickets.length) await db.QueueEvent.destroy({ where: { ticketId: tickets.map((t) => t.id) } });
-  await db.QueueTicket.destroy({ where: { roomId: undo.rooms } });
+  await db.Visit.destroy({ where: { roomId: undo.rooms } });
   if (undo.created.length) await db.Schedule.destroy({ where: { id: undo.created } });
   await db.Room.destroy({ where: { id: undo.rooms } });
   if (undo.users.length) await db.User.destroy({ where: { id: undo.users }, force: true });
@@ -96,10 +96,10 @@ test("ETA đang tính dở (đã đọc hàng cũ) KHÔNG được dùng chung c
   const ctx = await setup();
   const { queue, doctors, receptionist, db } = ctx;
   const [d1] = doctors;
-  const orig = db.QueueTicket.findAll;
+  const orig = db.Visit.findAll;
   let slow = false;
   // làm chậm đúng truy vấn "danh sách vé đang hoạt động" của computeEta để tạo cửa sổ chồng lấn có kiểm soát
-  db.QueueTicket.findAll = async function patched(opts) {
+  db.Visit.findAll = async function patched(opts) {
     const r = await orig.call(this, opts);
     if (slow && opts && opts.where && opts.where.status && opts.where.doctorId) await new Promise((ok) => setTimeout(ok, 300));
     return r;
@@ -115,7 +115,7 @@ test("ETA đang tính dở (đã đọc hàng cũ) KHÔNG được dùng chung c
     assert.equal(b.aheadCount, 1);
   } finally {
     slow = false;
-    db.QueueTicket.findAll = orig;
+    db.Visit.findAll = orig;
     await teardown(ctx);
   }
 });
@@ -133,7 +133,7 @@ test("ghi dự đoán AI chạy nền nhưng vẫn được ghi sau khi check-in
     }
     assert.equal(rows.length, 1, "phải có đúng 1 dòng ai_predictions cho vé");
   } finally {
-    await db.AiPrediction.destroy({ where: { ticketId: ctx.undo.rooms.length ? (await db.QueueTicket.findAll({ where: { roomId: ctx.undo.rooms }, attributes: ["id"], raw: true })).map((x) => x.id) : [] } });
+    await db.AiPrediction.destroy({ where: { ticketId: ctx.undo.rooms.length ? (await db.Visit.findAll({ where: { roomId: ctx.undo.rooms }, attributes: ["id"], raw: true })).map((x) => x.id) : [] } });
     await teardown(ctx);
   }
 });

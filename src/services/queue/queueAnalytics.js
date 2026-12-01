@@ -36,7 +36,7 @@ const Q = db.Sequelize.QueryTypes.SELECT;
 const query = (sql, replacements) => db.sequelize.query(sql, { replacements, type: Q });
 
 const WAIT_AVG = `AVG(CASE WHEN started_at IS NOT NULL AND check_in_at IS NOT NULL THEN TIMESTAMPDIFF(SECOND, check_in_at, started_at) END) / 60`;
-const EXAM_AVG = `AVG(CASE WHEN status = 'DONE' AND started_at IS NOT NULL AND finished_at IS NOT NULL AND TIMESTAMPDIFF(SECOND, started_at, finished_at) >= 1
+const EXAM_AVG = `AVG(CASE WHEN status = 'COMPLETED' AND started_at IS NOT NULL AND finished_at IS NOT NULL AND TIMESTAMPDIFF(SECOND, started_at, finished_at) >= 1
                        THEN TIMESTAMPDIFF(SECOND, started_at, finished_at) END) / 60`;
 
 /** Chuẩn hoá khoảng ngày; nhận "YYYY-MM-DD" hoặc chuỗi ms kiểu cũ. */
@@ -75,14 +75,14 @@ const getHeatmap = async ({ date, clinicId } = {}) => {
             COUNT(*) AS total,
             SUM(status = 'WAITING') AS waiting,
             SUM(status IN ('CALLED','IN_PROGRESS')) AS inService,
-            SUM(status = 'DONE') AS done,
+            SUM(status = 'COMPLETED') AS done,
             SUM(status = 'NO_SHOW') AS noShow,
             SUM(status = 'CANCELLED') AS cancelled,
             SUM(source = 'WALK_IN') AS walkIn,
             SUM(priority = 'EMERGENCY') AS emergency,
             ${WAIT_AVG} AS avgWaitMin,
             ${EXAM_AVG} AS avgExamMin
-       FROM queue_tickets WHERE ticket_date = ? AND room_id IN (?) GROUP BY room_id`,
+       FROM visits WHERE visit_date = ? AND room_id IN (?) GROUP BY room_id`,
     [day, ids]
   );
   const byRoom = new Map(agg.map((a) => [Number(a.roomId), a]));
@@ -140,21 +140,21 @@ const getStats = async ({ from, to, clinicId } = {}) => {
   const range = parseRange(from, to);
   const joinClinic = clinicId ? "JOIN rooms r ON r.id = t.room_id AND r.clinic_id = ?" : "";
   const params = (extra = []) => [...(clinicId ? [clinicId] : []), range.from, range.to, ...extra];
-  const base = `FROM queue_tickets t ${joinClinic} WHERE t.ticket_date BETWEEN ? AND ?`;
+  const base = `FROM visits t ${joinClinic} WHERE t.visit_date BETWEEN ? AND ?`;
   const cols = (p = "t.") => `
       COUNT(*) AS total,
-      SUM(${p}status = 'DONE') AS done,
+      SUM(${p}status = 'COMPLETED') AS done,
       SUM(${p}status = 'NO_SHOW') AS noShow,
       SUM(${p}status = 'CANCELLED') AS cancelled,
-      SUM(${p}source = 'BOOKED') AS booked,
+      SUM(${p}source = 'APPOINTMENT') AS booked,
       SUM(${p}source = 'WALK_IN') AS walkIn,
       SUM(${p}priority = 'EMERGENCY') AS emergency,
-      SUM(${p}priority = 'ELDERLY') AS elderly,
+      SUM(${p}priority = 'PRIORITY') AS elderly,
       ${WAIT_AVG.replace(/\b(started_at|check_in_at)\b/g, p + "$1")} AS avgWaitMin,
       ${EXAM_AVG.replace(/\b(status|started_at|finished_at)\b/g, p + "$1")} AS avgExamMin`;
 
   const [totals] = await query(`SELECT ${cols()} ${base}`, params());
-  const byDay = await query(`SELECT DATE_FORMAT(t.ticket_date, '%Y-%m-%d') AS date, ${cols()} ${base} GROUP BY t.ticket_date ORDER BY t.ticket_date`, params());
+  const byDay = await query(`SELECT DATE_FORMAT(t.visit_date, '%Y-%m-%d') AS date, ${cols()} ${base} GROUP BY t.visit_date ORDER BY t.visit_date`, params());
   const byDoctor = await query(
     `SELECT t.doctor_id AS doctorId, ${cols()} ${base} GROUP BY t.doctor_id ORDER BY done DESC, total DESC LIMIT 50`,
     params()

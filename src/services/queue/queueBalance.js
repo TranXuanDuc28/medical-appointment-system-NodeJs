@@ -26,8 +26,8 @@ const expectedArrivals = (pending, now) =>
       return s <= now.getTime() && s >= now.getTime() - CONFIG.GRACE_MIN * MIN;
     })
     .map((b) => ({
-      id: -1000 - Number(b.id), status: STATUS.WAITING, priority: "NORMAL", source: "BOOKED",
-      sortAt: computeSortAt({ source: "BOOKED", slotStart: b.slotStart, checkInAt: b.slotStart, priority: "NORMAL" }),
+      id: -1000 - Number(b.id), status: STATUS.WAITING, priority: "NORMAL", source: "APPOINTMENT",
+      sortAt: computeSortAt({ source: "APPOINTMENT", slotStart: b.slotStart, checkInAt: b.slotStart, priority: "NORMAL" }),
     }));
 
 /**
