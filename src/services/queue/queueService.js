@@ -664,7 +664,7 @@ const TICKET_INCLUDE = [
   { model: db.User, as: "doctor", attributes: ["id", "firstName", "lastName"] },
   { model: db.PatientProfile, as: "profile", attributes: ["fullName", "dateOfBirth"], required: false },
   {
-    model: db.Booking, as: "booking", attributes: ["id", "code", "patientId", "timeType"], required: false,
+    model: db.Booking, as: "booking", attributes: ["id", "code", "patientId", "timeType", "statusId"], required: false,
     include: [{ model: db.User, as: "patientData", attributes: ["firstName", "lastName"] }],
   },
 ];
@@ -692,7 +692,7 @@ const publicTicket = (t, eta) => {
     ticketDate: t.ticketDate, shift: t.shift,
     room: t.room ? { id: Number(t.room.id), code: t.room.code, name: t.room.name, floor: t.room.floor } : { id: Number(t.roomId) },
     doctor: t.doctor ? { id: Number(t.doctor.id), name: `${t.doctor.firstName} ${t.doctor.lastName}`.trim() } : { id: Number(t.doctorId) },
-    patientName, booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code } : null,
+    patientName, booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code, status: t.booking.statusId } : null,
     checkInAt: t.checkInAt, calledAt: t.calledAt, startedAt: t.startedAt, finishedAt: t.finishedAt,
     callCount: t.callCount, postponedCount: t.postponedCount,
     ...(eta ? { aheadCount: eta.aheadCount, estimatedWaitMin: eta.waitMinutes, estimatedStartAt: eta.estimatedStartAt, etaBasis: eta.basis,

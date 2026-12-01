@@ -95,6 +95,7 @@ let initWebRoutes = (app) => {
   router.get("/api/queue/walk-in/suggest", queueController.suggestWalkIn);
   router.get("/api/queue/heatmap", queueController.heatmap);
   router.get("/api/queue/triage", queueController.triageList);
+  router.get("/api/queue/billing/walk-in", queueController.walkInBills);
   router.get("/api/queue/stats", queueController.stats);
   router.post("/api/queue/doctor/call-next", queueController.callNext);
   router.get("/api/queue/doctor/board", queueController.doctorBoard);
@@ -105,6 +106,7 @@ let initWebRoutes = (app) => {
   router.post("/api/queue/tickets/:id/transfer", queueController.transfer);
   router.post("/api/queue/tickets/:id/postpone", queueController.postpone);
   router.post("/api/queue/tickets/:id/emergency", queueController.emergency);
+  router.post("/api/queue/tickets/:id/bill", queueController.billWalkIn);
   router.post("/api/queue/tickets/:id/cancel", queueController.cancel);
   router.get("/api/queue/my-tickets", queueController.myTickets);
   router.get("/api/queue/rooms/:roomId/display", queueController.roomDisplay);

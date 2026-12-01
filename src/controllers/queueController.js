@@ -2,6 +2,7 @@ const queue = require("../services/queue/queueService");
 const analytics = require("../services/queue/queueAnalytics");
 const audit = require("../services/auditService");
 const { QueueError } = require("../services/queue/queueRules");
+const billing = require("../services/queue/queueBilling");
 
 /** Bọc handler: QueueError -> HTTP status + errCode; lỗi lạ -> 500 (không lộ chi tiết). */
 const handle = (fn) => async (req, res) => {
@@ -58,6 +59,13 @@ const emergency = handle(async (req) => {
 const doctorBoard = handle(async (req) =>
   queue.getDoctorBoard({ doctorId: req.query.doctorId ? Number(req.query.doctorId) : req.user.id, date: req.query.date, actor: actorOf(req) }));
 const triageList = handle(async (req) => queue.getTriageList({ actor: actorOf(req) }));
+const walkInBills = handle(async (req) => billing.listWalkInBills({ date: req.query.date, actor: actorOf(req) }));
+const billWalkIn = handle(async (req) => {
+  const b = req.body || {};
+  const r = await billing.billWalkIn({ ticketId: idOf(req), amount: b.amount, method: b.method || "CASH", actor: actorOf(req) });
+  audit.log({ req, action: "QUEUE_WALKIN_BILL", resource: "queue-ticket", resourceId: r.ticketId, meta: { amount: r.amount, method: r.paymentMethod } });
+  return r;
+});
 const myTickets = handle(async (req) => queue.getMyTickets({ userId: req.user.id }));
 const roomDisplay = handle(async (req) => queue.getRoomDisplay({ roomId: Number(req.params.roomId), date: req.query.date }));
 
@@ -68,5 +76,5 @@ const assignRoom = handle(async (req) => queue.assignRoom(req.body || {}, actorO
 
 module.exports = {
   checkIn, walkIn, suggestWalkIn, heatmap, stats, callNext, call, start, finish, noShow, transfer, postpone, cancel, emergency,
-  doctorBoard, triageList, myTickets, roomDisplay, listRooms, createRoom, updateRoom, assignRoom,
+  doctorBoard, triageList, walkInBills, billWalkIn, myTickets, roomDisplay, listRooms, createRoom, updateRoom, assignRoom,
 };

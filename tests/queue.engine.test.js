@@ -70,6 +70,7 @@ const cleanup = async (ctx) => {
   const uids = users.map((u) => u.id);
   const tickets = await db.QueueTicket.findAll({ where: { roomId: created.rooms }, attributes: ["id"], raw: true });
   const tids = tickets.map((t) => t.id);
+  if (tids.length) await db.Payment.destroy({ where: { queueTicketId: tids } }); // hoá đơn vãng lai tham chiếu vé (RESTRICT)
   if (tids.length) await db.QueueEvent.destroy({ where: { ticketId: tids } });
   await db.QueueTicket.destroy({ where: { roomId: created.rooms } });
   if (uids.length) await db.Booking.destroy({ where: { patientId: uids } });
@@ -454,6 +455,67 @@ test("check-in bằng mã vé (code) như bằng bookingId: nhân viên tra mọ
     await expectErr(queue.checkIn({ actor: receptionist }), "BAD_REQUEST");
     await expectErr(queue.checkIn({ code: "ab", actor: receptionist }), "BAD_REQUEST");
     await expectErr(queue.checkIn({ code: "ABC-12345", actor: receptionist }), "BAD_REQUEST");
+  } finally {
+    await cleanup(ctx);
+  }
+});
+
+test("thu tiền vãng lai: chỉ vé vãng lai đã khám xong, mỗi vé một hoá đơn, đúng quyền thu ngân", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db, DEFAULT_ROLE_PERMISSIONS } = ctx;
+  const billing = require("../src/services/queue/queueBilling");
+  const [d1] = doctors;
+  try {
+    const cashierUser = await db.User.create({ email: `qtest-cashier-${Date.now()}@example.com`, firstName: "Thu", lastName: "Ngân", roleId: "R4", isActive: true, tokenVersion: 0 });
+    ctx.created.users.push(cashierUser.id);
+    const cashier = { id: Number(cashierUser.id), permissions: new Set(DEFAULT_ROLE_PERMISSIONS.R4) };
+
+    const w = await queue.createWalkIn({ doctorId: d1.id, name: "Khách Vãng Lai Thu Tiền", phone: "0900000001", actor: receptionist });
+    // Chưa khám xong: không thu được, cũng không nằm trong danh sách thu
+    await expectErr(billing.billWalkIn({ ticketId: w.id, amount: 150000, actor: cashier }), "INVALID_TRANSITION");
+    assert.ok(!(await billing.listWalkInBills({ actor: cashier })).items.some((x) => x.ticketId === w.id));
+
+    await queue.callNext({ doctorId: d1.id, actor: d1.actor });
+    await queue.startTicket({ ticketId: w.id, actor: d1.actor });
+    await queue.finishTicket({ ticketId: w.id, actor: d1.actor });
+
+    const before = (await billing.listWalkInBills({ actor: cashier })).items.find((x) => x.ticketId === w.id);
+    assert.ok(before, "vé vãng lai đã khám xong xuất hiện ở danh sách thu tiền");
+    assert.equal(before.paid, false);
+    assert.equal(before.patientName, "Khách Vãng Lai Thu Tiền");
+    assert.ok("suggestedAmount" in before, "có số tiền gợi ý (giá khám của bác sĩ)");
+
+    // Quyền: lễ tân không thu được và không xem được danh sách
+    await expectErr(billing.billWalkIn({ ticketId: w.id, amount: 150000, actor: receptionist }), "FORBIDDEN");
+    await expectErr(billing.listWalkInBills({ actor: receptionist }), "FORBIDDEN");
+    // Dữ liệu sai
+    for (const amount of [0, -5, 1.5, "abc", null]) await expectErr(billing.billWalkIn({ ticketId: w.id, amount, actor: cashier }), "BAD_REQUEST");
+    await expectErr(billing.billWalkIn({ ticketId: w.id, amount: 150000, method: "BITCOIN", actor: cashier }), "BAD_REQUEST");
+    await expectErr(billing.billWalkIn({ ticketId: 987654321, amount: 150000, actor: cashier }), "NOT_FOUND");
+
+    const paid = await billing.billWalkIn({ ticketId: w.id, amount: 150000, method: "TRANSFER", actor: cashier });
+    assert.equal(paid.amount, 150000);
+    const row = await db.Payment.findOne({ where: { queueTicketId: w.id }, raw: true });
+    assert.equal(row.bookingId, null, "hoá đơn vãng lai không gắn lịch hẹn");
+    assert.equal(Number(row.amount), 150000);
+    assert.equal(row.paymentMethod, "TRANSFER");
+    assert.ok(row.paidAt, "ghi nhận đã thanh toán ngay tại quầy");
+    assert.equal(row.cashier, "Thu Ngân");
+
+    const after = (await billing.listWalkInBills({ actor: cashier })).items.find((x) => x.ticketId === w.id);
+    assert.equal(after.paid, true);
+    assert.equal(after.amount, 150000);
+    await expectErr(billing.billWalkIn({ ticketId: w.id, amount: 150000, actor: cashier }), "ALREADY");
+    assert.equal(await db.Payment.count({ where: { queueTicketId: w.id } }), 1, "không tạo hoá đơn thứ hai");
+
+    // Vé đặt lịch đi theo luồng cũ, không thu ở đây
+    const b = await makeConfirmedBooking(ctx, d1, "T1", "billbooked");
+    const bt = await queue.checkIn({ bookingId: b.bookingId, actor: receptionist });
+    await expectErr(billing.billWalkIn({ ticketId: bt.id, amount: 150000, actor: cashier }), "NOT_ALLOWED");
+    assert.equal(bt.booking.status, "S2", "vé trả trạng thái lịch hẹn (S2 = chưa lập đơn thuốc/hoá đơn) để giao diện nhắc bác sĩ");
+
+    // Ràng buộc DB: hoá đơn phải gắn lịch hẹn hoặc vé
+    await assert.rejects(db.Payment.create({ amount: 1, paymentMethod: "CASH" }), /chk_payments_subject|constraint/i);
   } finally {
     await cleanup(ctx);
   }
