@@ -638,3 +638,110 @@ test("bệnh nhân đặt lịch cũng là một patients có liên kết SELF v
     await cleanup(ctx);
   }
 });
+
+test("lịch sử gọi số (visit_calls): mỗi lần gọi một dòng kèm người gọi; gọi lại và sau khi xếp lại cuối hàng đều được ghi", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db } = ctx;
+  const [d1] = doctors;
+  try {
+    const w = await queue.createWalkIn({ doctorId: d1.id, name: "Gọi Nhiều Lần", actor: receptionist });
+    await queue.callNext({ doctorId: d1.id, actor: d1.actor });
+    await queue.callTicket({ ticketId: w.id, actor: d1.actor }); // gọi lại
+    await queue.callTicket({ ticketId: w.id, actor: d1.actor }); // lần 3
+    let calls = await db.VisitCall.findAll({ where: { visitId: w.id }, order: [["id", "ASC"]], raw: true });
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every((c) => Number(c.calledBy) === d1.id && c.channel === "DOCTOR"), "ghi đúng người gọi");
+    assert.ok(calls.every((c, i) => i === 0 || new Date(c.calledAt) >= new Date(calls[i - 1].calledAt)), "đúng thứ tự thời gian");
+    // Vắng mặt lần 1 -> xếp lại cuối hàng, chuỗi gọi hiện tại về 0 nhưng nhật ký gọi KHÔNG mất
+    await queue.markNoShow({ ticketId: w.id, actor: d1.actor });
+    const t = await db.QueueTicket.findOne({ where: { id: w.id }, raw: true });
+    assert.equal(t.callCount, 0);
+    calls = await db.VisitCall.findAll({ where: { visitId: w.id }, raw: true });
+    assert.equal(calls.length, 3, "lịch sử gọi vẫn đủ 3 lần sau khi xếp lại");
+    await queue.callNext({ doctorId: d1.id, actor: d1.actor });
+    assert.equal(await db.VisitCall.count({ where: { visitId: w.id } }), 4);
+    // Khớp với nhật ký sự kiện CALL
+    assert.equal(await db.QueueEvent.count({ where: { ticketId: w.id, eventType: "CALL" } }), 4, "visit_calls và sự kiện CALL luôn bằng nhau");
+  } finally {
+    await cleanup(ctx);
+  }
+});
+
+test("bộ đếm số thứ tự (queue_counters): đi theo (phòng, ngày, ca), không lùi, chuyển phòng lấy số của phòng đích", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db } = ctx;
+  const [d1] = doctors;
+  try {
+    const a = await queue.createWalkIn({ doctorId: d1.id, name: "Số Một", actor: receptionist });
+    const b = await queue.createWalkIn({ doctorId: d1.id, name: "Số Hai", actor: receptionist });
+    assert.equal(b.seq, a.seq + 1);
+    const counter = await db.sequelize.query("SELECT last_seq FROM queue_counters WHERE room_id = ? AND shift = ?", { replacements: [d1.room.id, a.shift], type: db.Sequelize.QueryTypes.SELECT });
+    assert.equal(Number(counter[0].last_seq), b.seq, "bộ đếm bằng số lớn nhất đã cấp");
+    // Huỷ vé không làm lùi bộ đếm: số kế tiếp vẫn tăng (không cấp lại số đã dùng)
+    await queue.cancel({ ticketId: b.id, actor: receptionist });
+    const c = await queue.createWalkIn({ doctorId: d1.id, name: "Số Ba", actor: receptionist });
+    assert.equal(c.seq, b.seq + 1);
+    // 10 yêu cầu đồng thời: không trùng, không hở
+    const many = await Promise.all(Array.from({ length: 10 }, (_, i) => queue.createWalkIn({ doctorId: d1.id, name: `Song Song ${i}`, actor: receptionist })));
+    const seqs = many.map((t) => t.seq).sort((x, y) => x - y);
+    assert.deepEqual(seqs, seqs.map((_, i) => c.seq + 1 + i), "10 số liên tục, không trùng");
+  } finally {
+    await cleanup(ctx);
+  }
+});
+
+test("lý do ưu tiên: tự động theo ngày sinh, thủ công khi không có; cấp cứu ghi người phân loại + ghi chú; CSDL chặn ưu tiên thiếu lý do", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, nurse, db } = ctx;
+  const [d1] = doctors;
+  const yearsAgo = (n) => new Date(Date.now() - n * 365.25 * 86400000).toISOString().slice(0, 10);
+  try {
+    const old = await queue.createWalkIn({ doctorId: d1.id, name: "Cụ Già", dateOfBirth: yearsAgo(80), actor: receptionist });
+    const kid = await queue.createWalkIn({ doctorId: d1.id, name: "Bé Con", dateOfBirth: yearsAgo(4), actor: receptionist });
+    const manual = await queue.createWalkIn({ doctorId: d1.id, name: "Ưu Tiên Tay", priority: "ELDERLY", actor: receptionist });
+    const plain = await queue.createWalkIn({ doctorId: d1.id, name: "Bình Thường", actor: receptionist });
+    const row = async (t) => db.QueueTicket.findOne({ where: { id: t.id }, raw: true });
+    assert.equal((await row(old)).priorityReasonCode, "ELDERLY");
+    assert.equal((await row(kid)).priorityReasonCode, "CHILD");
+    assert.equal((await row(manual)).priorityReasonCode, "OTHER_PRIORITY", "không có ngày sinh -> lý do khác");
+    assert.equal((await row(plain)).priorityReasonCode, null);
+    assert.equal(old.priorityReason, "ELDERLY", "vé trả mã lý do");
+
+    // Điều dưỡng nâng khẩn cấp: ghi người phân loại, thời điểm, ghi chú; lý do CRITICAL
+    await queue.emergency({ ticketId: plain.id, reason: "  khó thở, tím tái  ", actor: nurse });
+    const em = await row(plain);
+    assert.equal(em.priority, "EMERGENCY");
+    assert.equal(em.priorityReasonCode, "CRITICAL");
+    assert.equal(Number(em.triagedBy), nurse.id);
+    assert.ok(em.triagedAt);
+    assert.equal(em.triageNote, "khó thở, tím tái");
+    // Người đăng ký vãng lai được ghi nhận
+    assert.equal(Number((await row(old)).checkedInBy), receptionist.id);
+
+    // Ràng buộc ở CSDL: ưu tiên mà không có lý do bị từ chối; vé thường mà có lý do cũng vậy
+    const base = await row(plain);
+    const bad = { roomId: base.roomId, doctorId: base.doctorId, patientProfileId: base.patientProfileId, ticketDate: base.ticketDate, shift: base.shift, seq: 9001, displayNo: "QX-9001", source: "WALK_IN", status: "WAITING", checkInAt: new Date(), sortAt: new Date(), callCount: 0, postponedCount: 0 };
+    await assert.rejects(db.QueueTicket.create({ ...bad, priority: "ELDERLY", priorityReasonCode: null, walkInName: "x" }), /chk_qt_priority_reason|constraint/i);
+    await assert.rejects(db.QueueTicket.create({ ...bad, seq: 9002, displayNo: "QX-9002", priority: "NORMAL", priorityReasonCode: "ELDERLY", walkInName: "x" }), /chk_qt_priority_reason|constraint/i);
+  } finally {
+    await cleanup(ctx);
+  }
+});
+
+test("check-in lịch hẹn cũ chưa có người bệnh: tự lấy/tạo hồ sơ SELF của tài khoản đặt lịch và gắn vào lịch hẹn + lượt khám", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db } = ctx;
+  const [d1] = doctors;
+  try {
+    const b = await makeConfirmedBooking(ctx, d1, "T1", "nopatient");
+    await db.AccountPatient.destroy({ where: { userId: b.patient.id } });
+    await db.Appointment.update({ patientId: null }, { where: { id: b.bookingId } });
+    const t = await queue.checkIn({ bookingId: b.bookingId, actor: receptionist });
+    assert.ok(t.patientId, "lượt khám có bệnh nhân");
+    const ap = await db.Appointment.findOne({ where: { id: b.bookingId }, raw: true });
+    assert.equal(Number(ap.patientId), t.patientId, "lịch hẹn cũng được gắn bệnh nhân");
+    assert.ok(await db.AccountPatient.findOne({ where: { userId: b.patient.id, patientId: t.patientId, relationship: "SELF" } }), "tạo liên kết SELF");
+  } finally {
+    await cleanup(ctx);
+  }
+});

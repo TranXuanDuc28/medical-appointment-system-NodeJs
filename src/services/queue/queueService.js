@@ -121,6 +121,13 @@ const searchPatients = async ({ q, actor }) => {
   }));
 };
 
+/** Lý do ưu tiên tự động theo ngày sinh: ELDERLY (>=65) / CHILD (<=6) / null. */
+const ageReasonOf = (dob, now = new Date()) => {
+  if (!dob) return null;
+  const age = (now.getTime() - new Date(`${String(dob).slice(0, 10)}T00:00:00+07:00`).getTime()) / (365.25 * 24 * 3600 * 1000);
+  return age >= 65 ? "ELDERLY" : age <= 6 ? "CHILD" : null;
+};
+
 const lockRow = (model, where, t, opts = {}) => model.findOne({ where, transaction: t, lock: t.LOCK.UPDATE, raw: false, ...opts });
 
 /** Phòng của bác sĩ: lịch làm việc (schedule.room_id) -> phòng cùng phòng khám + chuyên khoa -> phòng bất kỳ của phòng khám. */
@@ -146,21 +153,37 @@ const resolveRoom = async ({ doctorId, workDate, timeType }, t) => {
 const logEvent = (ticketId, eventType, actor, payload, t) =>
   db.QueueEvent.create({ ticketId, eventType, actorUserId: actor ? actor.id : null, payload: payload || null }, { transaction: t });
 
-/** Tạo vé mới: khoá dòng phòng -> số thứ tự kế tiếp (không trùng). */
+/**
+ * Cấp số thứ tự kế tiếp của (phòng, ngày, ca) bằng MỘT câu UPDATE trên bảng bộ đếm: dòng bộ đếm bị khoá đến hết giao dịch nên
+ * các yêu cầu đồng thời được xếp hàng và không bao giờ trùng số (thay cho khoá dòng phòng + MAX(seq)).
+ */
+const nextSeq = async (roomId, visitDate, shift, t) => {
+  await db.sequelize.query(
+    "INSERT INTO queue_counters (room_id, visit_date, shift, last_seq) VALUES (?, ?, ?, 1) ON DUPLICATE KEY UPDATE last_seq = last_seq + 1",
+    { replacements: [roomId, visitDate, shift], transaction: t }
+  );
+  const [[row]] = await db.sequelize.query("SELECT last_seq FROM queue_counters WHERE room_id = ? AND visit_date = ? AND shift = ?", { replacements: [roomId, visitDate, shift], transaction: t });
+  return Number(row.last_seq);
+};
+
+/** Tạo vé mới: cấp số thứ tự từ bộ đếm của phòng/ngày/ca. Mọi vé phải gắn một bệnh nhân. */
 const createTicket = async (data, actor, eventType, t) => {
-  const room = await lockRoom(data.roomId, t);
-  const maxSeq = await db.QueueTicket.max("seq", { where: { roomId: room.id, ticketDate: data.ticketDate, shift: data.shift }, transaction: t });
-  const seq = (Number(maxSeq) || 0) + 1;
+  if (!data.patientProfileId) throw new QueueError("BAD_REQUEST", "Lượt khám phải gắn một bệnh nhân", 400);
+  const room = await db.Room.findOne({ where: { id: data.roomId }, attributes: ["id", "code"], raw: true, transaction: t });
+  if (!room) throw notFound("Không tìm thấy phòng");
+  const seq = await nextSeq(room.id, data.ticketDate, data.shift, t);
   const ticket = await db.QueueTicket.create(
     {
-      bookingId: data.bookingId || null, roomId: room.id, doctorId: data.doctorId, patientProfileId: data.patientProfileId || null,
+      bookingId: data.bookingId || null, roomId: room.id, doctorId: data.doctorId, patientProfileId: data.patientProfileId,
       ticketDate: data.ticketDate, shift: data.shift, seq, displayNo: formatDisplayNo(room.code, seq),
-      source: data.source, priority: data.priority, status: STATUS.WAITING, checkInAt: data.checkInAt, callCount: 0,
+      source: data.source, priority: data.priority, priorityReasonCode: data.priorityReasonCode || null,
+      triagedBy: data.triagedBy || null, triagedAt: data.triagedBy ? new Date() : null, triageNote: data.triageNote || null,
+      status: STATUS.WAITING, checkInAt: data.checkInAt, checkedInBy: actor ? actor.id : null, callCount: 0,
       postponedCount: 0, sortAt: data.sortAt, walkInName: data.walkInName || null, walkInPhone: data.walkInPhone || null,
     },
     { transaction: t }
   );
-  await logEvent(ticket.id, eventType, actor, { seq, displayNo: ticket.displayNo, priority: data.priority, sortAt: data.sortAt, ...(data.eventExtra || {}) }, t);
+  await logEvent(ticket.id, eventType, actor, { seq, displayNo: ticket.displayNo, priority: data.priority, reason: data.priorityReasonCode || null, sortAt: data.sortAt, ...(data.eventExtra || {}) }, t);
   return ticket;
 };
 const lockRoom = (roomId, t) => lockRow(db.Room, { id: roomId }, t);
@@ -308,9 +331,17 @@ const checkIn = async ({ bookingId, code, actor }) =>
     }
     const booking = await lockRow(db.Appointment, where, t);
     if (!booking) throw notFound("Không tìm thấy lịch hẹn");
-    const profile = booking.patientId
-      ? await db.Patient.findOne({ where: { id: booking.patientId }, attributes: ["dateOfBirth"], raw: true, transaction: t })
-      : null;
+    // Lịch hẹn cũ chưa có người bệnh: lấy hồ sơ SELF của tài khoản đặt lịch (tạo nếu chưa có) để mọi lượt khám đều gắn bệnh nhân
+    if (!booking.patientId) {
+      let link = await db.AccountPatient.findOne({ where: { userId: booking.bookedByUserId, relationship: "SELF" }, raw: true, transaction: t });
+      if (!link) {
+        const u = await db.User.findOne({ where: { id: booking.bookedByUserId }, attributes: ["firstName", "lastName", "phoneNumber", "address"], raw: true, transaction: t });
+        const person = await db.Patient.create({ fullName: `${(u && u.firstName) || ""} ${(u && u.lastName) || ""}`.trim() || `Tài khoản ${booking.bookedByUserId}`, phoneNumber: u && u.phoneNumber, address: u && u.address }, { transaction: t });
+        link = await db.AccountPatient.create({ userId: booking.bookedByUserId, patientId: person.id, relationship: "SELF" }, { transaction: t });
+      }
+      await booking.update({ patientId: link.patientId }, { transaction: t });
+    }
+    const profile = await db.Patient.findOne({ where: { id: booking.patientId }, attributes: ["dateOfBirth"], raw: true, transaction: t });
     if (!has(actor, P.CHECKIN) && String(booking.bookedByUserId) !== String(actor.id)) throw forbid();
     if (booking.status !== "CONFIRMED") throw new QueueError("BOOKING_NOT_CONFIRMED", "Lịch hẹn chưa được xác nhận hoặc đã bị huỷ/hoàn tất", 409);
     if (booking.workDate !== todayDate()) throw new QueueError("NOT_TODAY", "Chỉ check-in được trong đúng ngày khám", 409);
@@ -324,14 +355,15 @@ const checkIn = async ({ bookingId, code, actor }) =>
       const hh = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Ho_Chi_Minh" }).format(opens);
       throw new QueueError("TOO_EARLY", `Chưa đến giờ check-in. Bạn có thể tự check-in từ ${hh} (hoặc nhờ lễ tân khi đến quầy)`, 409);
     }
-    const priority = isPriorityAge(profile && profile.dateOfBirth) ? "ELDERLY" : "NORMAL";
+    const ageReason = ageReasonOf(profile && profile.dateOfBirth);
+    const priority = ageReason ? "ELDERLY" : "NORMAL";
     const sortAt = computeSortAt({ source: "BOOKED", slotStart, checkInAt: now, priority });
 
     if (existing) {
       if (ACTIVE_STATUSES.includes(existing.status)) return { ticket: existing, extra: { idempotent: true, patientUserId: Number(booking.bookedByUserId) } };
       if (existing.status === STATUS.CANCELLED) {
         assertTransition(EVENT.REVIVE, existing);
-        await existing.update({ status: STATUS.WAITING, checkInAt: now, sortAt, priority, callCount: 0, calledAt: null }, { transaction: t });
+        await existing.update({ status: STATUS.WAITING, checkInAt: now, checkedInBy: actor ? actor.id : null, sortAt, priority, priorityReasonCode: ageReason, triagedBy: null, triagedAt: null, triageNote: null, callCount: 0, calledAt: null }, { transaction: t });
         await logEvent(existing.id, EVENT.REVIVE, actor, { sortAt }, t);
         return { ticket: existing, extra: { patientUserId: Number(booking.bookedByUserId) } };
       }
@@ -341,7 +373,7 @@ const checkIn = async ({ bookingId, code, actor }) =>
     const room = await resolveRoom({ doctorId: booking.doctorId, workDate: booking.workDate, timeType: booking.timeType }, t);
     const ticket = await createTicket(
       { bookingId: booking.id, roomId: room.id, doctorId: booking.doctorId, patientProfileId: booking.patientId, ticketDate: booking.workDate,
-        shift, source: "BOOKED", priority, checkInAt: now, sortAt },
+        shift, source: "BOOKED", priority, priorityReasonCode: ageReason, checkInAt: now, sortAt },
       actor, EVENT.CHECK_IN, t
     );
     return { ticket, extra: { patientUserId: Number(booking.bookedByUserId) } };
@@ -465,6 +497,7 @@ const createWalkIn = async ({ doctorId, specialtyId, clinicId, name, phone, date
     if (dateOfBirth && !dob) throw new QueueError("BAD_REQUEST", "Ngày sinh không hợp lệ", 400);
     // Trẻ nhỏ / người cao tuổi theo ngày sinh được ưu tiên tự động (khẩn cấp vẫn do người có quyền chọn)
     if (priority === "NORMAL" && isPriorityAge(dob)) priority = "ELDERLY";
+    const priorityReasonCode = priority === "NORMAL" ? null : priority === "EMERGENCY" ? "CRITICAL" : (ageReasonOf(dob) || "OTHER_PRIORITY");
     if (!["NORMAL", "ELDERLY", "EMERGENCY"].includes(priority)) throw new QueueError("BAD_REQUEST", "Mức ưu tiên không hợp lệ", 400);
     if (priority === "EMERGENCY" && !has(actor, P.EMERGENCY)) throw forbid("Không có quyền ưu tiên khẩn cấp");
     const doctor = await db.DoctorProfile.findOne({ where: { doctorId }, attributes: ["doctorId"], raw: true, transaction: t });
@@ -477,7 +510,7 @@ const createWalkIn = async ({ doctorId, specialtyId, clinicId, name, phone, date
     const room = await resolveRoom({ doctorId, workDate: ticketDate }, t);
     const sortAt = computeSortAt({ source: "WALK_IN", checkInAt: now, priority });
     const ticket = await createTicket(
-      { roomId: room.id, doctorId, ticketDate, shift: currentShift(now), source: "WALK_IN", priority, checkInAt: now, sortAt, patientProfileId: person.id,
+      { roomId: room.id, doctorId, ticketDate, shift: currentShift(now), source: "WALK_IN", priority, priorityReasonCode, ...(priority === "EMERGENCY" ? { triagedBy: actor.id, triageNote: "Đăng ký ở mức khẩn cấp" } : {}), checkInAt: now, sortAt, patientProfileId: person.id,
         walkInName: String(name).trim(), walkInPhone: phone ? String(phone).trim() : null, eventExtra: balance },
       actor, EVENT.WALK_IN, t
     );
@@ -497,7 +530,9 @@ const doCall = async (ticket, actor, t, extraPayload = {}) => {
     where: { doctorId: ticket.doctorId, ticketDate: ticket.ticketDate, status: STATUS.WAITING }, order: waitingOrder, raw: true, transaction: t,
   });
   const outOfOrder = ticket.status === STATUS.WAITING && head && Number(head.id) !== Number(ticket.id);
-  await ticket.update({ status: STATUS.CALLED, calledAt: new Date(), callCount: ticket.callCount + 1 }, { transaction: t });
+  const calledAt = new Date();
+  await ticket.update({ status: STATUS.CALLED, calledAt, callCount: ticket.callCount + 1 }, { transaction: t });
+  await db.VisitCall.create({ visitId: ticket.id, calledAt, calledBy: actor ? actor.id : null, channel: actor ? "DOCTOR" : "SYSTEM" }, { transaction: t });
   await logEvent(ticket.id, EVENT.CALL, actor, { callCount: ticket.callCount, outOfOrder: !!outOfOrder, ...extraPayload }, t);
 };
 
@@ -662,9 +697,9 @@ const transferTicket = async ({ ticketId, toDoctorId, reason, actor }) => {
   return run(async (t) => {
     const ticket = await lockTicket(ticketId, t);
     assertTransition(EVENT.TRANSFER, ticket, "Chỉ chuyển phòng được khi bệnh nhân đang chờ");
-    const room = await lockRoom(target.room.id, t);
-    const maxSeq = await db.QueueTicket.max("seq", { where: { roomId: room.id, ticketDate: ticket.ticketDate, shift: ticket.shift }, transaction: t });
-    const seq = (Number(maxSeq) || 0) + 1;
+    const room = await db.Room.findOne({ where: { id: target.room.id }, attributes: ["id", "code"], raw: true, transaction: t });
+    if (!room) throw notFound("Không tìm thấy phòng đích");
+    const seq = await nextSeq(room.id, ticket.ticketDate, ticket.shift, t);
     const from = { doctorId: Number(ticket.doctorId), roomId: Number(ticket.roomId), displayNo: ticket.displayNo, shift: ticket.shift, ticketDate: ticket.ticketDate };
     await ticket.update({ roomId: room.id, doctorId: target.doctorId, seq, displayNo: formatDisplayNo(room.code, seq), callCount: 0, calledAt: null }, { transaction: t });
     await logEvent(ticket.id, EVENT.TRANSFER, actor, {
@@ -711,7 +746,7 @@ const emergency = ({ ticketId, reason, actor }) =>
     const ticket = await lockTicket(ticketId, t);
     assertTransition(EVENT.EMERGENCY, ticket, "Chỉ nâng ưu tiên khẩn cấp được cho bệnh nhân đang chờ");
     if (ticket.priority === "EMERGENCY") throw new QueueError("ALREADY", "Vé đã ở mức khẩn cấp", 409);
-    await ticket.update({ priority: "EMERGENCY", sortAt: new Date() }, { transaction: t });
+    await ticket.update({ priority: "EMERGENCY", priorityReasonCode: "CRITICAL", triagedBy: actor.id, triagedAt: new Date(), triageNote: String(reason).trim().slice(0, 500), sortAt: new Date() }, { transaction: t });
     await logEvent(ticket.id, EVENT.EMERGENCY, actor, { reason: String(reason).trim() }, t);
     return { ticket };
   }, { event: EVENT.EMERGENCY });
@@ -757,7 +792,7 @@ const publicTicket = (t, eta) => {
     || (t.profile && t.profile.fullName)
     || (t.booking && t.booking.patientData ? `${t.booking.patientData.firstName} ${t.booking.patientData.lastName}`.trim() : null);
   return {
-    id: Number(t.id), displayNo: t.displayNo, seq: t.seq, status: t.status, priority: t.priority, source: t.source,
+    id: Number(t.id), displayNo: t.displayNo, seq: t.seq, status: t.status, priority: t.priority, priorityReason: t.priorityReasonCode || null, source: t.source,
     ticketDate: t.ticketDate, shift: t.shift,
     room: t.room ? { id: Number(t.room.id), code: t.room.code, name: t.room.name, floor: t.room.floor } : { id: Number(t.roomId) },
     doctor: t.doctor ? { id: Number(t.doctor.id), name: `${t.doctor.firstName} ${t.doctor.lastName}`.trim() } : { id: Number(t.doctorId) },

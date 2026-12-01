@@ -14,6 +14,11 @@ module.exports = (sequelize, DataTypes) => {
       displayNo: DataTypes.STRING(16),
       source: DataTypes.ENUM("BOOKED", "WALK_IN"),
       priority: DataTypes.ENUM("NORMAL", "ELDERLY", "EMERGENCY"),
+      priorityReasonCode: { type: DataTypes.STRING(32), field: "priority_reason_code" },
+      triagedBy: { type: DataTypes.BIGINT.UNSIGNED, field: "triaged_by" },
+      triagedAt: { type: DataTypes.DATE(3), field: "triaged_at" },
+      triageNote: { type: DataTypes.STRING(500), field: "triage_note" },
+      checkedInBy: { type: DataTypes.BIGINT.UNSIGNED, field: "checked_in_by" },
       status: DataTypes.ENUM(
         "BOOKED", "CHECKED_IN", "WAITING", "CALLED", "IN_PROGRESS", "DONE", "NO_SHOW", "CANCELLED", "POSTPONED"
       ),
@@ -35,6 +40,7 @@ module.exports = (sequelize, DataTypes) => {
     QueueTicket.belongsTo(models.User, { foreignKey: "doctorId", as: "doctor" });
     QueueTicket.belongsTo(models.Patient, { foreignKey: "patientProfileId", as: "profile" }); // cột đổi tên thành patient_id ở pha 4
     QueueTicket.hasMany(models.QueueEvent, { foreignKey: "ticketId", as: "events" });
+    QueueTicket.hasMany(models.VisitCall, { foreignKey: "visitId", as: "calls" });
   };
   return QueueTicket;
 };

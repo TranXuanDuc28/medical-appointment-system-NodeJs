@@ -89,8 +89,10 @@ const setup = async () => {
   undo.users.push(staff.id);
   const actor = { id: Number(staff.id), permissions: new Set(DEFAULT_ROLE_PERMISSIONS.R5) };
 
-  const mkTicket = (seq, o) =>
+  const reasonFor = (p) => (!p || p === "NORMAL" ? null : p === "EMERGENCY" ? "CRITICAL" : "OTHER_PRIORITY");
+  const mkTicket = async (seq, o) =>
     db.QueueTicket.create({
+      patientProfileId: (await db.Patient.create({ fullName: `Bệnh nhân ${seq}` })).id, priorityReasonCode: reasonFor(o.priority),
       roomId: room.id, doctorId: profile.doctorId, ticketDate: o.date, shift: o.shift || "MORNING", seq, displayNo: `QA-${String(seq).padStart(3, "0")}`,
       source: o.source || "WALK_IN", priority: o.priority || "NORMAL", status: o.status, walkInName: `Bệnh nhân ${seq}`,
       checkInAt: o.checkIn || null, startedAt: o.start || null, finishedAt: o.finish || null, callCount: 0, postponedCount: 0, sortAt: o.checkIn || new Date(),
@@ -101,6 +103,7 @@ const setup = async () => {
     const t = await db.QueueTicket.findAll({ where: { roomId: undo.rooms }, attributes: ["id"], raw: true });
     if (t.length) await db.QueueEvent.destroy({ where: { ticketId: t.map((x) => x.id) } });
     await db.QueueTicket.destroy({ where: { roomId: undo.rooms } });
+    await require("../src/utils/devPurge").dropOrphanPatients(db);
     if (undo.createdSchedules.length) await db.Schedule.destroy({ where: { id: undo.createdSchedules } });
     for (const s of undo.schedules) await db.Schedule.update({ roomId: s.roomId, status: s.status }, { where: { id: s.id } });
     await db.Room.destroy({ where: { id: undo.rooms } });

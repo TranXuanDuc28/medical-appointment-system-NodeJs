@@ -19,6 +19,10 @@ const one = async (sql) => Number(Object.values((await rows(sql))[0])[0]);
 const kv = async (sql) => Object.fromEntries((await rows(sql)).map((r) => [String(r.k), Number(r.n)]));
 const hasTable = async (name) => (await rows(`SHOW TABLES LIKE '${name}'`)).length > 0;
 const hasColumn = async (table, col) => (await rows(`SHOW COLUMNS FROM ${table} LIKE '${col}'`)).length > 0;
+// Tên bảng/cột của lượt khám đổi ở pha 4b (queue_tickets -> visits); các chỉ số dùng hàm này để đúng ở cả hai schema
+const visitTable = async () => ((await hasTable("visits")) ? "visits" : "queue_tickets");
+const dateCol = async () => ((await hasTable("visits")) ? "visit_date" : "ticket_date");
+const patientCol = async () => ((await hasTable("visits")) ? "patient_id" : "patient_profile_id");
 const apptTable = async () => ((await hasTable("appointments")) ? "appointments" : "bookings");
 
 /** Mỗi chỉ số: { v2: async () => giá trị, v3: async () => giá trị } (giá trị là số hoặc object phẳng chuỗi→số). */
@@ -93,6 +97,40 @@ const METRICS = {
   /** Số vé không trùng (phòng, ngày, ca, số thứ tự) — bất biến, phải luôn = 0. */
   duplicate_queue_numbers: {
     v2: () => one("SELECT COUNT(*) FROM (SELECT 1 FROM queue_tickets GROUP BY room_id, ticket_date, shift, seq HAVING COUNT(*) > 1) x"),
+  },
+
+  // --- pha 4a: cấu trúc lượt khám (chỉ có nghĩa SAU migration 4a; trước đó luôn trả 0 để không báo giả)
+  /** Số lần gọi số đã ghi: trước 4a đếm sự kiện CALL, sau 4a đếm visit_calls — hai số này phải bằng nhau. */
+  calls_logged: {
+    v2: async () => ((await hasTable("visit_calls")) ? one("SELECT COUNT(*) FROM visit_calls") : one("SELECT COUNT(*) FROM queue_events WHERE event_type = 'CALL'")),
+  },
+  /** Bất biến (phải = 0): bộ đếm số thứ tự không được thấp hơn số lớn nhất đã cấp. */
+  counters_behind: {
+    v2: async () => ((await hasTable("queue_counters"))
+      ? one(`SELECT COUNT(*) FROM (SELECT t.room_id FROM ${await visitTable()} t LEFT JOIN queue_counters c ON c.room_id = t.room_id AND c.visit_date = t.${await dateCol()} AND c.shift = t.shift
+               GROUP BY t.room_id, t.${await dateCol()}, t.shift, c.last_seq HAVING c.last_seq IS NULL OR c.last_seq < MAX(t.seq)) x`)
+      : 0),
+  },
+  /** Bất biến (phải = 0): mọi lượt khám đều có bệnh nhân. */
+  visits_without_patient: {
+    v2: async () => ((await hasTable("visit_calls")) ? one(`SELECT COUNT(*) FROM ${await visitTable()} WHERE ${await patientCol()} IS NULL`) : 0),
+  },
+  /** Bất biến (phải = 0): ưu tiên khác NORMAL phải có lý do; cấp cứu phải có người phân loại và ghi chú. */
+  priority_without_reason: {
+    v2: async () => ((await hasTable("priority_reasons")) ? one(`SELECT COUNT(*) FROM ${await visitTable()} WHERE priority <> 'NORMAL' AND priority_reason_code IS NULL`) : 0),
+  },
+  emergency_without_triage: {
+    v2: async () => ((await hasTable("priority_reasons")) ? one(`SELECT COUNT(*) FROM ${await visitTable()} WHERE priority = 'EMERGENCY' AND (triage_note IS NULL OR triaged_at IS NULL)`) : 0),
+  },
+  /** Phân bố lý do ưu tiên (trước 4a suy từ ngày sinh để so được). */
+  priority_reasons_used: {
+    v2: async () => ((await hasTable("priority_reasons"))
+      ? kv(`SELECT priority_reason_code k, COUNT(*) n FROM ${await visitTable()} WHERE priority_reason_code IS NOT NULL GROUP BY priority_reason_code`)
+      : kv(`SELECT CASE WHEN t.priority = 'EMERGENCY' THEN 'CRITICAL'
+                          WHEN p.date_of_birth IS NOT NULL AND TIMESTAMPDIFF(YEAR, p.date_of_birth, t.ticket_date) >= 65 THEN 'ELDERLY'
+                          WHEN p.date_of_birth IS NOT NULL AND TIMESTAMPDIFF(YEAR, p.date_of_birth, t.ticket_date) <= 6 THEN 'CHILD'
+                          ELSE 'OTHER_PRIORITY' END k, COUNT(*) n
+                     FROM queue_tickets t LEFT JOIN patients p ON p.id = t.patient_profile_id WHERE t.priority <> 'NORMAL' GROUP BY k`)),
   },
 
   // --- tiền

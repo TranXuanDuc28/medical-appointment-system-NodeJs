@@ -157,6 +157,7 @@ test("transferTicket: vé đã đặt lịch theo bác sĩ KHÔNG được chuy�
     // Vé BOOKED dựng thẳng (không cần lịch hẹn thật vì kiểm tra nguồn vé xảy ra trước khi đụng booking)
     const room = d1.room;
     const t = await db.QueueTicket.create({
+      patientProfileId: (await db.Patient.create({ fullName: "Đã hẹn" })).id,
       roomId: room.id, doctorId: d1.id, ticketDate: require("../src/utils/dateKey").todayDate(), shift: "MORNING", seq: 99, displayNo: "QB-099",
       source: "BOOKED", walkInName: "Đã hẹn", priority: "NORMAL", status: "WAITING", checkInAt: new Date(), callCount: 0, postponedCount: 0, sortAt: new Date(),
     });

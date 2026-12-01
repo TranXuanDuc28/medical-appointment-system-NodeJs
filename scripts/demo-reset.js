@@ -60,6 +60,7 @@ const del = async (sql, t) => {
       // 1. Hàng đợi hôm nay (sự kiện + dự đoán AI xoá theo vé nhờ ON DELETE CASCADE; hoá đơn vãng lai là RESTRICT nên xoá trước)
       await del(`DELETE FROM payments WHERE queue_ticket_id IN (${todayTickets})`, t);
       await del(`DELETE FROM queue_tickets WHERE ticket_date = '${today}'`, t);
+      await del(`DELETE FROM queue_counters WHERE visit_date = '${today}'`, t); // số thứ tự bắt đầu lại từ 001
 
       // 2. Lịch hẹn demo hôm nay: xoá, rồi tính lại số chỗ đã giữ của các khung giờ bị ảnh hưởng (chỉ HELD/CONFIRMED/FULFILLED giữ chỗ)
       const slots = await q(`SELECT DISTINCT doctor_id, time_code FROM appointments WHERE booked_by_user_id IN (${demoIds}) AND work_date = '${today}'`, t);

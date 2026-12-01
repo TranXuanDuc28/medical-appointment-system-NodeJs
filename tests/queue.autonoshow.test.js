@@ -24,8 +24,9 @@ const setup = async () => {
   const profile = await db.DoctorProfile.findOne({ attributes: ["doctorId", "clinicId", "specialtyId"], raw: true, order: [["doctorId", "ASC"]] });
   assert.ok(profile, "cần ít nhất 1 bác sĩ trong DB");
   const room = await db.Room.create({ clinicId: profile.clinicId, specialtyId: profile.specialtyId, code: `AN${Date.now() % 100000}`, name: "Phòng vắng mặt", floor: "9", isActive: true });
-  const mk = (seq, o) =>
+  const mk = async (seq, o) =>
     db.QueueTicket.create({
+      patientProfileId: (await db.Patient.create({ fullName: `BN ${seq}` })).id,
       roomId: room.id, doctorId: profile.doctorId, ticketDate: todayDate(), shift: "MORNING", seq, displayNo: `AN-${String(seq).padStart(3, "0")}`,
       source: "WALK_IN", priority: "NORMAL", status: o.status, walkInName: `BN ${seq}`, checkInAt: new Date(), callCount: o.callCount ?? 1,
       calledAt: o.calledAt || null, postponedCount: 0, sortAt: new Date(),
@@ -34,6 +35,7 @@ const setup = async () => {
     const t = await db.QueueTicket.findAll({ where: { roomId: room.id }, attributes: ["id"], raw: true });
     if (t.length) await db.QueueEvent.destroy({ where: { ticketId: t.map((x) => x.id) } });
     await db.QueueTicket.destroy({ where: { roomId: room.id } });
+    await require("../src/utils/devPurge").dropOrphanPatients(db);
     await db.Room.destroy({ where: { id: room.id } });
   };
   return { db, queue, room, mk, cleanup };
