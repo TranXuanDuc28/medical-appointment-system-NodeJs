@@ -1,0 +1,160 @@
+# Thiết kế lại v3: lấy "lượt khám" làm trung tâm cho một phòng khám đa khoa
+
+> Trạng thái: **ĐỀ XUẤT, chờ duyệt** (chưa có dòng code nào được sửa). Tác giả: nhóm backend. Ngày: 01/12/2026.
+> Mục tiêu: hệ thống khớp quy trình khám thực tế của một **phòng khám đa khoa** (một cơ sở), không còn các điểm vá do mô hình dữ liệu.
+
+## 1. Nguyên tắc
+
+1. **Một cơ sở.** Bỏ khái niệm nhiều bệnh viện/phòng khám khỏi mô hình (xem 3.1). Thông tin cơ sở và các tham số vận hành là cấu hình, không phải bảng nghiệp vụ.
+2. **Mọi người đến khám đều là một "lượt khám" (visit)**, dù đặt lịch trước hay vãng lai. Lịch hẹn chỉ là *cách sinh ra* lượt khám.
+3. **Mỗi khái niệm một vòng đời riêng:** lịch hẹn (giữ chỗ) ≠ lượt khám (hàng đợi + khám) ≠ hoá đơn (thanh toán). Không dùng chung một dãy mã trạng thái.
+4. **Ràng buộc nằm ở CSDL** (khoá ngoại, `CHECK`, `UNIQUE`, cột sinh tự động), code chỉ bổ sung.
+5. **Đổi từng bước, mỗi bước đều xanh** (test + E2E hiện có là lưới an toàn), mỗi bước hoàn tác được. Không đập đi làm lại một lần.
+
+## 2. Hiện trạng: giữ gì, lệch ở đâu
+
+**Giữ nguyên (đã đúng):** `users` (xoá mềm, `token_version`), `rbac_*`, `access_audit_logs`, `patient_profiles` (đã tách *người được khám* khỏi *tài khoản*, có `self_flag` sinh tự động), `reference_codes` cho danh mục tĩnh, các khoá ngoại và `CHECK`, `queue_events`, `ai_predictions`, `ml_model_versions`. Các mô-đun nội dung (cẩm nang, gói khám, câu hỏi, chatbot, thông báo, phản hồi) **không thuộc phạm vi** đợt này.
+
+**Lệch so với quy trình thực tế (kèm bằng chứng đã gặp khi làm):**
+
+| # | Điểm lệch | Bằng chứng | Hậu quả |
+|---|---|---|---|
+| L1 | Bệnh nhân vãng lai không có hồ sơ bệnh nhân: chỉ có `walk_in_name/phone` ngay trên vé | `queue_tickets.walk_in_name` | không có lịch sử khám, không tái khám được, dữ liệu huấn luyện ML nghèo (không biết lần đầu/tái khám) |
+| L2 | Ba vòng đời chồng nhau: `bookings.status_code` S1–S6 (giữ chỗ + khám + thu tiền), `queue_tickets.status`, `payments` | hoàn thành vé không đổi trạng thái lịch hẹn; phải thêm cờ `booking.status` để nhắc bác sĩ | hai nơi cùng nói "đã khám xong" và có thể lệch |
+| L3 | Hoá đơn gắn với lịch hẹn; vé vãng lai không có chỗ ghi tiền | `payments.booking_id NOT NULL` → phải vá bằng thêm cột `queue_ticket_id` + `CHECK` (một trong hai) | hai "chủ" cho một hoá đơn, chi tiết tiền nằm trong cột `description` dạng JSON |
+| L4 | Số người đã đặt là cột đếm cập nhật tay | `schedules.current_patients` lệch (khung T3 = 2 dù không có lịch) | số chỗ trống sai |
+| L5 | Khung giờ là mã chuỗi T1–T8 + JSON `meta`, mã trạng thái S1–S6 ý nghĩa nằm trong code | `slotMeta()` phải parse JSON | không ràng buộc được giờ bắt đầu < giờ kết thúc |
+| L6 | Số lần gọi chỉ là một số đếm; ưu tiên là ENUM 3 giá trị, lý do khẩn cấp nằm trong JSON sự kiện | `call_count`, `priority` | không biết ai gọi lúc nào; thiếu trẻ nhỏ/thai phụ/khuyết tật (trẻ nhỏ chỉ gộp chung "ELDERLY") |
+| L7 | Đơn thuốc nằm trong một cột JSON của `medical_records.description` | baseline schema | không truy vấn/thống kê được, không tính tiền thuốc từ dữ liệu |
+| L8 | Lớp chuyển đổi hình dạng dữ liệu cho API cũ (`legacyShapes`, `legacyDoctor`, `legacyMisc`) | ~336 dòng | giao diện còn phụ thuộc cấu trúc cũ |
+| L9 | Mô hình đa cơ sở nửa vời: `clinic_id` có ở phòng và hồ sơ bác sĩ nhưng nhân viên/TV không gắn cơ sở, đăng ký vãng lai không bắt buộc cơ sở | `loadWalkInCandidates({ clinicId })` tuỳ chọn | có thể xếp bệnh nhân sang bác sĩ cơ sở khác nếu có hơn một cơ sở |
+
+## 3. Mô hình đích
+
+### 3.1 Cơ sở và cấu hình (giải quyết L9)
+- `clinics` + `clinic_translations` → **`facility`** (đúng 1 dòng, `CHECK (id = 1)`): tên, địa chỉ, giờ làm việc, múi giờ, logo.
+- **`app_settings`** (`key`, `value` JSON, `updated_by`, `updated_at`): gom các tham số đang nằm rải rác trong code/biến môi trường: số lần gọi tối đa, thời gian tự đánh vắng, số lần dời lượt, ân hạn đến trễ, phút mở cửa tự check-in, ngưỡng nhiệt phòng. Admin chỉnh được, có nhật ký.
+- Bỏ `clinic_id` khỏi `rooms`, `doctor_profiles`. Nhãn "Phòng khám" trong menu quản trị → "Thông tin cơ sở".
+
+### 3.2 Người bệnh (giải quyết L1)
+- **`patients`**: người được khám (họ tên, ngày sinh, giới, điện thoại, địa chỉ, số BHYT, nhóm máu, dị ứng, bệnh mạn tính). **Không** bắt buộc có tài khoản. Có `UNIQUE` gợi ý (`phone_number`, `date_of_birth`, `full_name`) để lễ tân tìm trùng.
+- **`account_patients`** (`user_id`, `patient_id`, `relationship`, `UNIQUE (user_id, relationship='SELF')`): tài khoản nào quản lý hồ sơ nào. Thay phần "chủ + quan hệ" đang nhét trong `patient_profiles`.
+- `patient_profiles` → `patients` + `account_patients` (di chuyển dữ liệu 1-1). Vãng lai tạo `patients` mới (hoặc chọn người đã có) rồi mới tạo lượt khám.
+
+### 3.3 Lịch trực và đặt lịch (giải quyết L4, L5)
+- **`time_slots`**: `id`, `code`, `start_time TIME`, `end_time TIME`, `shift ENUM`, `CHECK (start_time < end_time)`. Thay mã T1–T8 + JSON.
+- **`appointment_slots`** (thay `schedules`): `doctor_id`, `work_date`, `time_slot_id`, `capacity`, `room_id`, `is_closed`. **Không có cột đếm**; số đã đặt = số `appointments` đang giữ chỗ trong slot (tính khi cần, kiểm khi đặt trong cùng giao dịch có khoá dòng slot).
+- **`appointments`** (thay `bookings`): `code` (mã vé 8 ký tự), `patient_id`, `booked_by_user_id`, `slot_id`, `status ENUM('HELD','CONFIRMED','FULFILLED','CANCELLED','EXPIRED','NO_SHOW')`, `symptoms`, token xác nhận, `hold_expires_at`, `cancel_reason`. Cột sinh `holds_slot` thay cho `holder_flag` (HELD/CONFIRMED/FULFILLED giữ chỗ). Chỉ mô tả **vòng đời đặt lịch**.
+
+### 3.4 Lượt khám và hàng đợi (giải quyết L2, L6)
+`visits` (thay `queue_tickets`, đổi tên và bổ sung):
+
+```sql
+CREATE TABLE visits (
+  id, patient_id NOT NULL → patients,
+  appointment_id NULL UNIQUE → appointments,            -- NULL = vãng lai
+  doctor_id, room_id, visit_date, shift, seq, display_no,
+  source ENUM('APPOINTMENT','WALK_IN'),
+  status ENUM('WAITING','CALLED','IN_PROGRESS','COMPLETED','NO_SHOW','CANCELLED'),
+  priority ENUM('NORMAL','PRIORITY','EMERGENCY'),
+  priority_reason_code NULL → priority_reasons,          -- ELDERLY, CHILD, PREGNANT, DISABLED, CRITICAL...
+  triaged_by NULL → users, triaged_at NULL, triage_note,
+  checked_in_by NULL → users, check_in_at, sort_at, started_at, finished_at, postponed_count,
+  CHECK (source='WALK_IN' OR appointment_id IS NOT NULL)
+);
+```
+- **`visit_calls`** (`visit_id`, `called_at`, `called_by`, `channel`): lịch sử gọi số, thay `call_count`/`called_at` (số lần gọi = `COUNT(*)`).
+- **`priority_reasons`** (mã, tên, tự động theo tuổi hay do người phân loại xác nhận): thay ENUM `ELDERLY`; lý do khẩn cấp và người xác nhận nằm trên chính lượt khám, không chỉ trong JSON sự kiện.
+- **`queue_counters`** (`room_id`, `visit_date`, `shift`, `last_seq`): cấp số thứ tự bằng một câu `UPDATE ... last_seq = last_seq + 1`, thay cho việc khoá dòng phòng rồi tính `MAX(seq)`.
+- `queue_events`, `ai_predictions` giữ, đổi khoá ngoại sang `visits`.
+
+### 3.5 Khám xong và thanh toán (giải quyết L3, L7)
+- **`encounters`** (thay `medical_records`): `visit_id UNIQUE NOT NULL`, chẩn đoán, ghi chú, tài liệu; đơn thuốc ở bảng riêng.
+- **`prescription_items`** (`encounter_id`, `medicine_id`, `quantity`, `unit_price`, `dosage`, `instruction`).
+- **`invoices`**: `visit_id UNIQUE NOT NULL`, `status ENUM('UNPAID','PAID','VOID')`, `total`, `issued_at`.
+- **`invoice_items`** (`invoice_id`, `kind ENUM('EXAM','MEDICINE','TEST','OTHER')`, `description`, `quantity`, `unit_price`): tiền khám và tiền thuốc là các dòng thật, không phải JSON.
+- **`payments`** (`invoice_id`, `method`, `amount`, `paid_at`, `cashier_id`, `gateway_ref UNIQUE`): giao dịch thật; một hoá đơn có thể thanh toán nhiều lần (đặt cọc, thanh toán một phần) nếu cần.
+- **Hoàn thành lượt khám tạo hoá đơn `UNPAID` tự động** với dòng tiền khám (giá của bác sĩ), bác sĩ thêm dòng thuốc từ đơn. Điều này loại bỏ bước S2→S3 tách rời và việc thu ngân phải đoán ai chưa lập hoá đơn.
+
+### 3.6 Sơ đồ quan hệ đích
+
+```mermaid
+erDiagram
+  users ||--o{ account_patients : "quản lý"
+  patients ||--o{ account_patients : ""
+  patients ||--o{ appointments : "được đặt"
+  appointment_slots ||--o{ appointments : "chứa"
+  time_slots ||--o{ appointment_slots : ""
+  users ||--o{ appointment_slots : "bác sĩ"
+  rooms ||--o{ appointment_slots : ""
+  appointments |o--o| visits : "sinh ra"
+  patients ||--o{ visits : "khám"
+  rooms ||--o{ visits : ""
+  users ||--o{ visits : "bác sĩ"
+  visits ||--o{ visit_calls : ""
+  visits ||--o{ queue_events : ""
+  visits ||--o| encounters : ""
+  encounters ||--o{ prescription_items : ""
+  medicines ||--o{ prescription_items : ""
+  visits ||--o| invoices : ""
+  invoices ||--o{ invoice_items : ""
+  invoices ||--o{ payments : ""
+  priority_reasons ||--o{ visits : ""
+```
+
+### 3.7 Máy trạng thái (mỗi vòng đời một máy)
+
+```
+Lịch hẹn : HELD ──xác nhận──► CONFIRMED ──đến khám──► FULFILLED
+              └─hết hạn─► EXPIRED     └─huỷ─► CANCELLED     └─vắng 2 lần─► NO_SHOW
+Lượt khám: (đăng ký/check-in) ► WAITING ─gọi─► CALLED ─bắt đầu─► IN_PROGRESS ─xong─► COMPLETED ──► tự tạo hoá đơn UNPAID
+                                  │  ▲           └─vắng 3 lần gọi─► NO_SHOW (lần 1 xếp lại cuối hàng)
+                                  └─dời lượt─┘   └─huỷ─► CANCELLED
+Hoá đơn  : UNPAID ──thu đủ──► PAID        UNPAID ──huỷ──► VOID
+```
+Chuyển `lịch hẹn → FULFILLED` xảy ra **cùng giao dịch** với việc tạo lượt khám; `lượt khám → COMPLETED` và tạo hoá đơn cũng cùng một giao dịch. Không còn hai nơi cùng ghi "đã khám xong".
+
+### 3.8 Bảng ánh xạ cũ → mới
+
+| Cũ | Mới | Ghi chú di chuyển |
+|---|---|---|
+| `patient_profiles` | `patients` + `account_patients` | tách đôi 1-1 |
+| `queue_tickets.walk_in_name/phone` | `patients` (mới) | tạo mỗi vé vãng lai một bệnh nhân; gộp theo (SĐT, họ tên) nếu trùng |
+| `schedules` | `appointment_slots` + `time_slots` | bỏ `current_patients`, tính lại |
+| `bookings` S1/S2/S4 | `appointments` HELD/CONFIRMED/CANCELLED | |
+| `bookings` S3/S5/S6 | `appointments` FULFILLED + `visits` COMPLETED + `invoices` | dựng lượt khám/hoá đơn lịch sử từ `medical_records` + `payments` |
+| `queue_tickets` | `visits` | thêm `patient_id`, `appointment_id`; `call_count` → `visit_calls` (sinh số dòng tương ứng, thời gian xấp xỉ) |
+| `payments` (+ `queue_ticket_id`) | `invoices` + `invoice_items` + `payments` | `description` JSON → dòng hoá đơn; đã `paid_at` → hoá đơn `PAID` |
+| `medical_records.description` | `encounters` + `prescription_items` | parse JSON đơn thuốc |
+| `clinics*` | `facility` | giữ đúng 1 dòng |
+
+## 4. Kế hoạch chuyển đổi (mô hình mở rộng–thu hẹp, từng pha mergeable)
+
+Mỗi pha = **một PR backend + một PR frontend**, có: migration (có `down`), bước đổ dữ liệu, sửa code, bộ kiểm tra đối chiếu dữ liệu (số dòng, tổng tiền, không mồ côi), và **cổng xanh**: `npm test` có DB + E2E API + E2E trình duyệt đạt như trước. **Trước mỗi pha: sao lưu CSDL** (`mysqldump`) và gắn thẻ git. Không chạy song song hai mô hình (không ghi kép): mỗi pha chuyển hẳn một mảng.
+
+| Pha | Nội dung | Phụ thuộc | Ước lượng* | Rủi ro chính |
+|---|---|---|---|---|
+| 0 | Gắn thẻ `v1-demo` ở cả hai repo; chụp dữ liệu demo; thêm test đặc tả (characterization) cho các đường chưa có test (đặt lịch qua HTTP, thu ngân luồng cũ) | – | 1 ngày | luồng đặt lịch/thanh toán cũ ít test |
+| 1 | `patients` + `account_patients` (tách `patient_profiles`), vãng lai tạo bệnh nhân; màn hình lễ tân tìm/chọn bệnh nhân | 0 | 2 ngày | trùng bệnh nhân; bệnh nhân đặt hộ |
+| 2 | `time_slots` + `appointment_slots`, bỏ cột đếm, kiểm chỗ trống trong giao dịch | 0 | 1,5 ngày | đua nhau đặt cùng slot (đã có test đồng thời) |
+| 3 | `appointments` (mã trạng thái chữ thay S1–S6) | 2 | 1,5 ngày | email xác nhận, giữ chỗ, nhắc hẹn dùng mã cũ |
+| 4 | `visits` + `visit_calls` + `queue_counters` + `priority_reasons` (đổi tên `queue_tickets`) | 1, 3 | 3 ngày | **lõi hàng đợi**, socket, ETA, AI, TV, 5 màn hình |
+| 5 | `encounters` + `prescription_items` + `invoices`/`invoice_items`/`payments`; tự tạo hoá đơn khi hoàn thành; thu ngân hợp nhất (một màn hình cho cả hai nguồn) | 4 | 3 ngày | PayOS/webhook, PDF đơn thuốc, email |
+| 6 | `facility` + `app_settings`; bỏ `clinic_id`; xoá `legacy*`; dọn API | 1–5 | 1,5 ngày | trang giới thiệu/đặt lịch cũ của bệnh nhân |
+| 7 | Cập nhật UML, tài liệu CSDL, dữ liệu demo, E2E; đo lại tải | 1–6 | 1 ngày | – |
+
+\*Ước lượng cho một người làm cùng trợ lý AI, **không gồm** thời gian thử trên thiết bị thật và báo cáo; **tổng khoảng 14,5 ngày làm việc**, dao động mạnh ở pha 4–5.
+
+## 5. Mốc 20/12 và phương án dự phòng
+
+- Còn 19 ngày lịch; trừ thời gian viết báo cáo/slide (bạn đã nói làm sau) và thử thiết bị thật, **thời gian dư cho thiết kế lại gần như bằng đúng ước lượng** → rủi ro cao.
+- **Cổng quyết định bắt buộc: hết ngày 10/12.** Nếu các pha 1–5 chưa xanh toàn bộ, **dừng và bảo vệ bằng `v1-demo`**; phần đã xong vẫn là bằng chứng ("thiết kế v3 + các pha đã di chuyển").
+- Pha nào đã merge phải để hệ thống ở **trạng thái chạy được và demo được**; không có pha "dở dang" trên `main`.
+- Thứ tự ưu tiên nếu thiếu thời gian: **pha 1 (bệnh nhân) → pha 4+5 (lượt khám + hoá đơn)** là phần hiệu quả nhất; pha 2, 3, 6 có thể hoãn mà không mâu thuẫn mô hình đích.
+
+## 6. Cần bạn chốt trước khi viết code
+
+1. **Duyệt mô hình đích** ở mục 3 (đặc biệt: `visits` thay `queue_tickets`; hoá đơn tự tạo khi hoàn thành; bỏ đa cơ sở).
+2. **Phạm vi:** chỉ phần lõi (khám, hàng đợi, thanh toán) hay cả luồng bệnh nhân tự đặt lịch/xem lịch sử? (Đề xuất: cả hai, vì `appointments` là một phần của lõi.)
+3. **Cổng 10/12** và phương án dự phòng `v1-demo` như mục 5.
+4. Có cho phép **đổi tên bảng/cột** (breaking) cho các màn hình bệnh nhân cũ và sửa các trang đó, hay chỉ giữ API cũ qua lớp tương thích? (Đề xuất: sửa giao diện, bỏ lớp tương thích ở pha 6.)
