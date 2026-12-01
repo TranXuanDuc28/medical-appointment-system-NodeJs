@@ -299,7 +299,7 @@ test("hồ sơ bệnh án: own / treated / any + audit đầy đủ", async () =
 });
 
 test("TREATMENT_STATUSES: chỉ booking đã xác nhận trở đi mới là quan hệ điều trị", () => {
-  assert.deepEqual(policies.TREATMENT_STATUSES, ["S2", "S3", "S5", "S6"]);
+  assert.deepEqual(policies.TREATMENT_STATUSES, ["CONFIRMED", "FULFILLED"]);
 });
 
 /* ---------- Môi trường ---------- */

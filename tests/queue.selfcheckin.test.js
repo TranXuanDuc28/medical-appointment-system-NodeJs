@@ -86,11 +86,11 @@ test("tự check-in quá sớm bị chặn (TOO_EARLY), trong cửa sổ thì đ
     t.mock.timers.reset();
   } finally {
     const uids = created.users;
-    const bookings = uids.length ? await db.Booking.findAll({ where: { patientId: uids }, attributes: ["id"], raw: true }) : [];
+    const bookings = uids.length ? await db.Appointment.findAll({ where: { bookedByUserId: uids }, attributes: ["id"], raw: true }) : [];
     const tickets = await db.QueueTicket.findAll({ where: { roomId: created.rooms }, attributes: ["id"], raw: true });
     if (tickets.length) await db.QueueEvent.destroy({ where: { ticketId: tickets.map((x) => x.id) } });
     await db.QueueTicket.destroy({ where: { roomId: created.rooms } });
-    if (bookings.length) await db.Booking.destroy({ where: { id: bookings.map((b) => b.id) } });
+    if (bookings.length) await db.Appointment.destroy({ where: { id: bookings.map((b) => b.id) } });
     if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
     await db.Room.destroy({ where: { id: created.rooms } });
     if (uids.length) {

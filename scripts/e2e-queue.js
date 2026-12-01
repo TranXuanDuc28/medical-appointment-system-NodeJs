@@ -114,7 +114,7 @@ const waitFor = async (events, name, pred = () => true, ms = 4000) => {
     const bookBody = (email) => ({ email, doctorId: doc.id, timeType: "T2", date: dateToMs(today), fullName: "Benh Nhan", selectedGender: "M", address: "Da Nang", phoneNumber: "0900000000", language: "vi", timeString: "9:00", doctorName: "BS" });
     const bk = await new Client().post("/api/patient-book-appointment", bookBody(pat.email));
     check("đặt lịch qua API", bk.body.errCode === 0, bk.body);
-    await db.Booking.update({ statusId: "S2" }, { where: { id: bk.body.bookingId } }); // mô phỏng bấm link email
+    await db.Appointment.update({ status: "CONFIRMED" }, { where: { id: bk.body.bookingId } }); // mô phỏng bấm link email
 
     /* ---------- 3 thiết bị: TV + bệnh nhân + bác sĩ ---------- */
     const tvSock = await connectSocket(T.token);
@@ -198,13 +198,13 @@ const waitFor = async (events, name, pred = () => true, ms = 4000) => {
     const tickets = cleanup.rooms.length ? await db.QueueTicket.findAll({ where: { roomId: cleanup.rooms }, attributes: ["id"], raw: true }) : [];
     if (tickets.length) await db.QueueEvent.destroy({ where: { ticketId: tickets.map((t) => t.id) } });
     if (cleanup.rooms.length) await db.QueueTicket.destroy({ where: { roomId: cleanup.rooms } });
-    if (uids.length) await db.Booking.destroy({ where: { patientId: uids } });
+    if (uids.length) await db.Appointment.destroy({ where: { bookedByUserId: uids } });
     if (cleanup.schedules.length) await db.Schedule.destroy({ where: { id: cleanup.schedules } });
     if (cleanup.rooms.length) await db.Room.destroy({ where: { id: cleanup.rooms } });
     const guests = await db.User.findAll({ where: { email: { [db.Sequelize.Op.like]: "e2eq-%" } }, attributes: ["id"], raw: true, paranoid: false });
     const allIds = [...new Set([...uids, ...guests.map((g) => g.id)])];
     if (allIds.length) {
-      await db.Booking.destroy({ where: { patientId: allIds } });
+      await db.Appointment.destroy({ where: { bookedByUserId: allIds } });
       await db.DoctorProfile.destroy({ where: { doctorId: allIds } });
       await db.User.destroy({ where: { id: allIds }, force: true });
       await require("../src/utils/devPurge").dropOrphanPatients(db);

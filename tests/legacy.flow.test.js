@@ -46,17 +46,17 @@ const setup = async () => {
     created.schedules.push(sch.id);
     const u = await db.User.create({ email: `legtest-${n}-${Date.now()}@example.com`, firstName: "BN", lastName: `Legacy${n}`, roleId: "R3", isActive: true, tokenVersion: 0 });
     created.users.push(u.id);
-    const b = await db.Booking.create({ code: `LG${Date.now() % 1e8}${n}`.slice(0, 16), doctorId: doctor.id, workDate: DATE, timeType: tc, patientId: u.id, statusId, source: "ONLINE" });
+    const b = await db.Appointment.create({ code: `LG${Date.now() % 1e8}${n}`.slice(0, 16), doctorId: doctor.id, workDate: DATE, timeType: tc, bookedByUserId: u.id, statusId, source: "ONLINE" });
     created.bookings.push(b.id);
     if (invoice) await db.Payment.create({ bookingId: b.id, amount: invoice.amount, cashier: "Chờ thanh toán", paymentMethod: "CASH", description: JSON.stringify(invoice.breakdown || { examinationFee: invoice.amount, totalFee: invoice.amount }) });
     return { id: Number(b.id), patientId: Number(u.id), timeType: tc, email: u.email };
   };
-  const statusOf = async (id) => (await db.Booking.findOne({ where: { id }, attributes: ["statusId"], raw: true })).statusId;
+  const statusOf = async (id) => (await db.Appointment.findOne({ where: { id }, raw: false })).statusId;
   const paymentOf = (id) => db.Payment.findOne({ where: { bookingId: id }, raw: true });
 
   const cleanup = async () => {
     await db.Payment.destroy({ where: { bookingId: created.bookings } });
-    await db.Booking.destroy({ where: { id: created.bookings } });
+    await db.Appointment.destroy({ where: { id: created.bookings } });
     if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
     await db.DoctorProfile.destroy({ where: { doctorId: doctor.id } });
     if (created.users.length) await db.User.destroy({ where: { id: created.users }, force: true });
@@ -139,6 +139,10 @@ test("danh sách: bác sĩ thấy S2 + S3 của mình, thu ngân thấy S5 + S6 
     const docIds = asDoctor.data.map((b) => Number(b.id)).sort();
     assert.deepEqual(docIds, [s2.id, s3.id].sort(), "bác sĩ: chỉ S2 và S3");
     const row = asDoctor.data.find((b) => Number(b.id) === s2.id);
+    // Hợp đồng với giao diện cũ (ManagePatient): mã trạng thái S cũ và patientId = id TÀI KHOẢN đặt lịch, dù CSDL đã đổi mô hình (pha 3)
+    assert.equal(row.statusId, "S2");
+    assert.equal(Number(row.patientId), s2.patientId, "patientId của API cũ là tài khoản đặt lịch");
+    assert.equal(asDoctor.data.find((b) => Number(b.id) === s3.id).statusId, "S3");
     assert.ok(row.patientData && row.timeTypeDataPatient && row.statusDataPatient && row.doctorInforData, "mỗi dòng có người bệnh, khung giờ, trạng thái, thông tin bác sĩ");
 
     const asCashier = await c.svc.getListPatientForDoctor(c.doctor.id, "R4", c.dateMs, "vi");

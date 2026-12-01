@@ -110,13 +110,13 @@ const dayStr = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDate
     // Lịch hẹn đã xác nhận hôm nay (để thử check-in): bệnh nhân 1 -> BS nội, bệnh nhân 2 -> BS tim mạch
     const mkBooking = async (email, doc, timeType) => {
       const patientId = ids[email];
-      const exists = await db.Booking.findOne({ where: { patientId, workDate: today }, raw: true }); // đã có lịch hôm nay thì thôi (chạy lại không nhân đôi)
+      const exists = await db.Appointment.findOne({ where: { bookedByUserId: patientId, workDate: today }, raw: true }); // đã có lịch hôm nay thì thôi (chạy lại không nhân đôi)
       if (exists) return;
       const link = await db.AccountPatient.findOne({ where: { userId: patientId, relationship: "SELF" }, raw: true });
       const profile = link ? { id: link.patientId } : null;
-      await db.Booking.create({
+      await db.Appointment.create({
         code: `DEMO${String(patientId).padStart(4, "0")}${timeType}`.slice(0, 16), doctorId: doc.doctorId, workDate: today, timeType,
-        patientId, patientProfileId: profile ? profile.id : null, statusId: "S2", source: "ONLINE", symptoms: "Demo",
+        bookedByUserId: patientId, patientId: profile ? profile.id : null, statusId: "S2", source: "ONLINE", symptoms: "Demo",
       });
       await db.Schedule.increment({ currentNumber: 1 }, { where: { doctorId: doc.doctorId, workDate: today, timeType } });
     };

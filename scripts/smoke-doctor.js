@@ -139,7 +139,7 @@ const TEST_MS = dateToMs(TEST_DATE);
 
   // --- booking test (dựng thẳng DB) + danh sách bệnh nhân
   const mkBooking = (patientId, timeType, statusId, n) =>
-    db.Booking.create({ code: `SM${tag % 1e8}${n}`.slice(0, 16), doctorId: D, workDate: TEST_DATE, timeType, patientId, statusId });
+    db.Appointment.create({ code: `SM${tag % 1e8}${n}`.slice(0, 16), doctorId: D, workDate: TEST_DATE, timeType, bookedByUserId: patientId, statusId });
   const b1 = await mkBooking(pat.id, "T1", "S2", 1);
   const b2 = await mkBooking(pat2.id, "T2", "S2", 2);
   let lp = await svc.getListPatientForDoctor(D, "R2", TEST_MS, "vi");
@@ -162,7 +162,7 @@ const TEST_MS = dateToMs(TEST_DATE);
   ok(r.errCode === 0 && sent.attach.length === 1, "sendRemedy ok, đã đẩy job email");
   ok(sent.attach[0].bookingId === b1.id && sent.attach[0].amount === 300000 + 4000 + 0 || sent.attach[0].amount > 0, `job: bookingId=${sent.attach[0].bookingId}, amount=${sent.attach[0].amount}`);
   ok(/\d{1,2}:\d{2}/.test(sent.attach[0].time) && sent.attach[0].time.includes("05"), `time hiển thị: ${sent.attach[0].time}`);
-  let b1db = await db.Booking.findByPk(b1.id, { raw: true });
+  let b1db = await db.Appointment.findByPk(b1.id);
   ok(b1db.statusId === "S3", "booking => S3");
   let pay = await db.Payment.findOne({ where: { bookingId: b1.id }, raw: true });
   ok(pay && pay.cashier === "Chờ thanh toán" && pay.paidAt === null && Number(pay.amount) === sent.attach[0].amount, "Payment tạm (chưa paid_at) đúng số tiền");
@@ -181,7 +181,7 @@ const TEST_MS = dateToMs(TEST_DATE);
 
   // --- list R4 (thu ngân) khi S3 chưa có (S5/S6) => chuyển S6
   r = await svc.postMedicalAppointmentStatus({ doctorId: D, patientId: pat.id, timeType: "T1" });
-  ok(r.errCode === 0 && (await db.Booking.findByPk(b1.id, { raw: true })).statusId === "S6", "postMedicalAppointmentStatus S3 -> S6");
+  ok(r.errCode === 0 && (await db.Appointment.findByPk(b1.id)).statusId === "S6", "postMedicalAppointmentStatus S3 -> S6");
   const cash = await svc.getListPatientForDoctor(D, "R4", "ALL", "vi");
   const c1 = cash.data.find((x) => x.id === b1.id);
   ok(c1 && c1.bookingData && c1.bookingData.bookingId === String(b1.id) && c1.bookingData.totalPrire === String(sent.attach[0].amount), "list R4: bookingData đúng shape Cashier cũ (bookingId chuỗi, totalPrire chuỗi)");
@@ -192,7 +192,7 @@ const TEST_MS = dateToMs(TEST_DATE);
 
   // --- sendPayment (tiền mặt): S6 -> S5
   r = await svc.sendPayment({ email: "p@smoke-doctor.test", doctorId: D, patientId: pat.id, timeType: "T1", totalPrice: sent.attach[0].amount, patientName: "Smoke Patient", date: Date.now(), cashier: "Smoke Cashier" }, null);
-  ok(r.errCode === 0 && (await db.Booking.findByPk(b1.id, { raw: true })).statusId === "S5", "sendPayment => S5");
+  ok(r.errCode === 0 && (await db.Appointment.findByPk(b1.id)).statusId === "S5", "sendPayment => S5");
   pay = await db.Payment.findOne({ where: { bookingId: b1.id }, raw: true });
   ok(pay.cashier === "Smoke Cashier" && pay.paidAt && pay.paymentMethod === "CASH", "Payment cập nhật (cashier, paid_at, CASH)");
   ok(sent.pay.length === 1, "email thanh toán được gửi");
@@ -202,10 +202,10 @@ const TEST_MS = dateToMs(TEST_DATE);
   const exp = Number((await db.Payment.findOne({ where: { bookingId: b2.id }, raw: true })).amount);
   const hook = (ref, amount = exp, desc = `BOOKING${b2.id}`) => ({ code: "00", success: true, data: { orderCode: 1000 + 1, amount, description: desc, reference: ref, transactionDateTime: "2031-05-05 10:00:00", code: "00" } });
   const bad = await svc.handlePayOSWebhook(hook("SMOKE-LOW", exp - 1), null);
-  ok(bad.errCode === 5 && (await db.Booking.findByPk(b2.id, { raw: true })).statusId === "S3", "webhook số tiền thiếu => từ chối, booking giữ nguyên");
+  ok(bad.errCode === 5 && (await db.Appointment.findByPk(b2.id)).statusId === "S3", "webhook số tiền thiếu => từ chối, booking giữ nguyên");
   const before = sent.pay.length;
   const w1 = await svc.handlePayOSWebhook(hook("SMOKE-REF-1"), null);
-  ok(w1.errCode === 0 && (await db.Booking.findByPk(b2.id, { raw: true })).statusId === "S5", "webhook PayOS => S5");
+  ok(w1.errCode === 0 && (await db.Appointment.findByPk(b2.id)).statusId === "S5", "webhook PayOS => S5");
   const p2 = await db.Payment.findOne({ where: { bookingId: b2.id }, raw: true });
   ok(p2.gatewayRef === "PAYOS:SMOKE-REF-1" && p2.paymentMethod === "TRANSFER_QR" && p2.paidAt && Number(p2.amount) === exp, "Payment: gatewayRef, TRANSFER_QR, paid_at, amount");
   ok(new Date(p2.paidAt).toISOString() === "2031-05-05T03:00:00.000Z", "paid_at hiểu 'YYYY-MM-DD HH:mm:ss' là giờ VN");
@@ -229,14 +229,14 @@ const TEST_MS = dateToMs(TEST_DATE);
     try {
       const ids = created.users;
       if (ids.length) {
-        const bks = await db.Booking.findAll({ where: { doctorId: ids }, attributes: ["id"], raw: true });
+        const bks = await db.Appointment.findAll({ where: { doctorId: ids }, attributes: ["id"], raw: true });
         const bids = bks.map((b) => b.id);
-        const pbks = await db.Booking.findAll({ where: { patientId: ids }, attributes: ["id"], raw: true });
+        const pbks = await db.Appointment.findAll({ where: { bookedByUserId: ids }, attributes: ["id"], raw: true });
         const allB = [...new Set([...bids, ...pbks.map((b) => b.id)])];
         if (allB.length) {
           await db.Payment.destroy({ where: { bookingId: allB } });
           await db.MedicalRecord.destroy({ where: { bookingId: allB } });
-          await db.Booking.destroy({ where: { id: allB } });
+          await db.Appointment.destroy({ where: { id: allB } });
         }
         await db.MedicalRecord.destroy({ where: { doctorId: ids } });
         await db.MedicalRecord.destroy({ where: { patientId: ids } });

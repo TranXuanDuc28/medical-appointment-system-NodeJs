@@ -9,6 +9,7 @@ const payOS = require("../config/payos");
 const { sendPushNotification } = require("../config/firebase");
 const { getTokens } = require("./deviceTokenService");
 const { msToDate, dateToMs } = require("../utils/dateKey");
+const { legacyWhere, legacyUpdate, legacyCodeOf } = require("../utils/appointmentStatus");
 const { cashierOf, bookingOf, scheduleOf } = require("../utils/legacyShapes");
 const {
   imageToString,
@@ -387,10 +388,10 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
 
   let where;
   if (isCashier) {
-    where = { statusId: { [Op.in]: ["S5", "S6"] } };
+    where = { ...legacyWhere(["S5", "S6"]) };
     if (!allDates) where.workDate = workDate;
   } else {
-    where = { statusId: { [Op.in]: ["S2", "S3"] }, doctorId, workDate };
+    where = { ...legacyWhere(["S2", "S3"]), doctorId, workDate };
   }
   // Ngày không hợp lệ => không khớp bản ghi nào (như so sánh chuỗi cũ)
   if (!allDates && !workDate) return { errCode: 0, data: [] };
@@ -404,11 +405,10 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
       include: [{ model: db.AllCode, as: "genderData", attributes: LABELS }],
     },
     { model: db.AllCode, as: "timeTypeDataPatient", attributes: LABELS },
-    { model: db.AllCode, as: "statusDataPatient", attributes: LABELS },
   ];
   if (isCashier) include.push({ model: db.Payment, as: "bookingData", required: false });
 
-  const rows = await db.Booking.findAll({
+  const rows = await db.Appointment.findAll({
     where,
     include,
     order: [["createdAt", "DESC"], ["id", "DESC"]],
@@ -478,15 +478,15 @@ let sendRemedyService = async (data) => {
   }
   const where = {
     doctorId: data.doctorId,
-    patientId: data.patientId,
+    bookedByUserId: data.patientId,
     timeType: data.timeType,
-    statusId: "S2",
+    ...legacyWhere(["S2"]),
   };
   if (data.date) {
     const wd = msToDate(data.date);
     if (wd) where.workDate = wd;
   }
-  const appointment = await db.Booking.findOne({
+  const appointment = await db.Appointment.findOne({
     where,
     order: [["workDate", "ASC"], ["id", "ASC"]],
     raw: true,
@@ -523,9 +523,9 @@ let sendRemedyService = async (data) => {
 
   // 2. Đổi trạng thái S2 -> S3 và tạo/cập nhật hoá đơn tạm cho quầy Thu ngân (một giao dịch)
   const moved = await db.sequelize.transaction(async (t) => {
-    const [affected] = await db.Booking.update(
-      { statusId: "S3" },
-      { where: { id: appointment.id, statusId: "S2" }, transaction: t }
+    const [affected] = await db.Appointment.update(
+      legacyUpdate("S3"),
+      { where: { id: appointment.id, ...legacyWhere(["S2"]) }, transaction: t }
     );
     if (!affected) return false; // đã có yêu cầu khác xử lý
     const exist = await db.Payment.findOne({ where: { bookingId: appointment.id }, transaction: t, lock: t.LOCK.UPDATE, raw: false });
@@ -598,18 +598,18 @@ let postMedicalAppointmentStatus = async (data) => {
   }
   const where = {
     doctorId: data.doctorId,
-    patientId: data.patientId,
+    bookedByUserId: data.patientId,
     timeType: data.timeType,
-    statusId: "S3", // Status Done
+    ...legacyWhere(["S3"]), // đã khám xong
   };
   if (data.date) {
     const wd = msToDate(data.date);
     if (wd) where.workDate = wd;
   }
-  const appointment = await db.Booking.findOne({ where, order: [["workDate", "ASC"], ["id", "ASC"]], raw: true });
+  const appointment = await db.Appointment.findOne({ where, order: [["workDate", "ASC"], ["id", "ASC"]], raw: true });
   if (appointment) {
     // S6 = Status UnPaid (chỉ chuyển nếu vẫn đang S3)
-    await db.Booking.update({ statusId: "S6" }, { where: { id: appointment.id, statusId: "S3" } });
+    await db.Appointment.update(legacyUpdate("S6"), { where: { id: appointment.id, ...legacyWhere(["S3"]) } });
   }
   return { errCode: 0, errMessage: "Update medical appointments succeed!" };
 };
@@ -620,22 +620,22 @@ let sendPayment = async (data, io) => {
   }
   const where = {
     doctorId: data.doctorId,
-    patientId: data.patientId,
+    bookedByUserId: data.patientId,
     timeType: data.timeType,
-    statusId: "S6",
+    ...legacyWhere(["S6"]),
   };
   if (data.bookingId && Number.isSafeInteger(Number(data.bookingId))) where.id = Number(data.bookingId);
   else if (data.bookingDate) {
     const wd = msToDate(data.bookingDate);
     if (wd) where.workDate = wd;
   }
-  const appointment = await db.Booking.findOne({ where, order: [["workDate", "ASC"], ["id", "ASC"]], raw: true });
+  const appointment = await db.Appointment.findOne({ where, order: [["workDate", "ASC"], ["id", "ASC"]], raw: true });
 
   if (appointment) {
     const paid = await db.sequelize.transaction(async (t) => {
-      const [affected] = await db.Booking.update(
-        { statusId: "S5" },
-        { where: { id: appointment.id, statusId: "S6" }, transaction: t }
+      const [affected] = await db.Appointment.update(
+        legacyUpdate("S5"),
+        { where: { id: appointment.id, ...legacyWhere(["S6"]) }, transaction: t }
       );
       if (!affected) return false;
 
@@ -766,11 +766,11 @@ let updateBookingPaymentStatus = async (bookingId, amount, transactionDateTime, 
   let result;
   try {
     result = await db.sequelize.transaction(async (t) => {
-      const booking = await db.Booking.findOne({
+      const booking = await db.Appointment.findOne({
         where: { id },
         include: [{ model: db.User, as: "patientData", attributes: ["id", "email", "firstName", "lastName"] }],
         transaction: t,
-        lock: { level: t.LOCK.UPDATE, of: db.Booking },
+        lock: { level: t.LOCK.UPDATE, of: db.Appointment },
         raw: false,
       });
       if (!booking) return { status: "not_found" };
@@ -791,7 +791,7 @@ let updateBookingPaymentStatus = async (bookingId, amount, transactionDateTime, 
       }
 
       const breakdown = parseBreakdown(exist && exist.description);
-      await db.Booking.update({ statusId: "S5" }, { where: { id }, transaction: t });
+      await db.Appointment.update(legacyUpdate("S5"), { where: { id }, transaction: t });
       await upsertPayment(
         id,
         {
@@ -960,7 +960,8 @@ let createPayOSPaymentLink = (data) => {
       }
 
       // Số tiền LẤY TỪ HOÁ ĐƠN trong DB (do bác sĩ lập), không tin giá trị client gửi lên
-      const booking = await db.Booking.findOne({ where: { id: idNum }, attributes: ["id", "statusId"], raw: true });
+      const booking = await db.Appointment.findOne({ where: { id: idNum }, attributes: ["id", "status", "billingStage"], raw: true });
+      if (booking) booking.statusId = legacyCodeOf(booking);
       if (!booking) return resolve({ errCode: 3, errMessage: "Không tìm thấy lịch hẹn" });
       if (booking.statusId === "S5") return resolve({ errCode: 4, errMessage: "Lịch hẹn này đã được thanh toán" });
       if (!PAYABLE_STATUSES.includes(booking.statusId)) {

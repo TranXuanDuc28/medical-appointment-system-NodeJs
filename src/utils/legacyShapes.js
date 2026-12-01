@@ -87,7 +87,8 @@ const scheduleOf = (s) => {
 const bookingOf = (b) => {
   if (!b) return null;
   const p = typeof b.get === "function" ? b.get({ plain: true }) : { ...b };
-  return { ...p, date: dateToMs(p.workDate) };
+  // Hình dạng cũ: patientId = tài khoản đặt lịch, patientProfileId = người được khám (mô hình mới: bookedByUserId / patientId)
+  return { ...p, patientId: p.bookedByUserId, patientProfileId: p.patientId, date: dateToMs(p.workDate) };
 };
 
 module.exports = { markdownOf, doctorInforOf, cashierOf, historyOf, scheduleOf, bookingOf };

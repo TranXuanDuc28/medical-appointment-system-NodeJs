@@ -64,9 +64,9 @@ const scanDueReminders = async (now = new Date()) => {
   const slotStarts = await loadSlotStarts();
   const from = new Date(now.getTime() - 3 * HOUR).toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }) || todayDate();
   const to = new Date(now.getTime() + 2 * 24 * HOUR).toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" });
-  const bookings = await db.Booking.findAll({
-    where: { statusId: "S2", workDate: { [Op.between]: [from, to] } },
-    attributes: ["id", "code", "patientId", "doctorId", "workDate", "timeType"],
+  const bookings = await db.Appointment.findAll({
+    where: { status: "CONFIRMED", workDate: { [Op.between]: [from, to] } },
+    attributes: ["id", "code", "bookedByUserId", "doctorId", "workDate", "timeType"],
     raw: true,
   });
   if (!bookings.length) return { scanned: 0, sent: 0, duplicates: 0 };
@@ -98,7 +98,7 @@ const scanDueReminders = async (now = new Date()) => {
       const dn = doctorName.get(Number(b.doctorId));
       try {
         const res = await notify({
-          userId: b.patientId,
+          userId: b.bookedByUserId,
           type: `APPT_REMIND_${r.kind.toUpperCase()}`,
           title: "Nhắc lịch khám bệnh",
           body: `Bạn có lịch khám ${r.label} (${fmtVN(slotAt)})${dn ? ` với bác sĩ ${dn}` : ""}. Mã lịch: ${b.code}.`,

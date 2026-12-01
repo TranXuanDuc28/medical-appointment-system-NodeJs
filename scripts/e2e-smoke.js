@@ -184,10 +184,10 @@ class Client {
 
   /* Dọn dữ liệu tạm */
   const uids = created.users;
-  await db.Booking.destroy({ where: { patientId: uids } });
+  await db.Appointment.destroy({ where: { bookedByUserId: uids } });
   const others = await db.User.findAll({ where: { email: { [db.Sequelize.Op.like]: "e2e-%" } }, attributes: ["id"], raw: true, paranoid: false });
   const allIds = [...new Set([...uids, ...others.map((u) => u.id)])];
-  await db.Booking.destroy({ where: { patientId: allIds } });
+  await db.Appointment.destroy({ where: { bookedByUserId: allIds } });
   for (const k of created.scheduleKeys) await db.Schedule.destroy({ where: k });
   const hb = await db.HandBook_Translation.findAll({ where: { title: hbTitle }, attributes: ["handbookId"], raw: true });
   for (const h of hb) {

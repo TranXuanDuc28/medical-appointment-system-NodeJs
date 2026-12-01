@@ -16,7 +16,7 @@ module.exports = (sequelize, DataTypes) => {
     { tableName: "payments" }
   );
   Payment.associate = (models) => {
-    Payment.belongsTo(models.Booking, { foreignKey: "bookingId", as: "booking" });
+    Payment.belongsTo(models.Appointment, { foreignKey: "bookingId", as: "booking" });
   };
   return Payment;
 };

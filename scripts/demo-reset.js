@@ -45,7 +45,7 @@ const del = async (sql, t) => {
     const plan = {
       "vé hàng đợi hôm nay": await count(`SELECT COUNT(*) n FROM queue_tickets WHERE ticket_date = '${today}'`),
       "hoá đơn vãng lai hôm nay": await count(`SELECT COUNT(*) n FROM payments WHERE queue_ticket_id IN (${todayTickets})`),
-      "lịch hẹn demo hôm nay": await count(`SELECT COUNT(*) n FROM bookings WHERE patient_id IN (${demoIds}) AND work_date = '${today}'`),
+      "lịch hẹn demo hôm nay": await count(`SELECT COUNT(*) n FROM appointments WHERE booked_by_user_id IN (${demoIds}) AND work_date = '${today}'`),
       "người dùng rác của test": await count(`SELECT COUNT(*) n FROM (${debrisUsers}) x`),
       "phòng rác của test": await count(`SELECT COUNT(*) n FROM (${debrisRooms}) x`),
     };
@@ -61,13 +61,13 @@ const del = async (sql, t) => {
       await del(`DELETE FROM payments WHERE queue_ticket_id IN (${todayTickets})`, t);
       await del(`DELETE FROM queue_tickets WHERE ticket_date = '${today}'`, t);
 
-      // 2. Lịch hẹn demo hôm nay: xoá, rồi tính lại số chỗ đã giữ của các khung giờ bị ảnh hưởng (lịch đã huỷ không giữ chỗ)
-      const slots = await q(`SELECT DISTINCT doctor_id, time_code FROM bookings WHERE patient_id IN (${demoIds}) AND work_date = '${today}'`, t);
-      await del(`DELETE FROM payments WHERE booking_id IN (SELECT id FROM bookings WHERE patient_id IN (${demoIds}) AND work_date = '${today}')`, t);
-      await del(`DELETE FROM bookings WHERE patient_id IN (${demoIds}) AND work_date = '${today}'`, t);
+      // 2. Lịch hẹn demo hôm nay: xoá, rồi tính lại số chỗ đã giữ của các khung giờ bị ảnh hưởng (chỉ HELD/CONFIRMED/FULFILLED giữ chỗ)
+      const slots = await q(`SELECT DISTINCT doctor_id, time_code FROM appointments WHERE booked_by_user_id IN (${demoIds}) AND work_date = '${today}'`, t);
+      await del(`DELETE FROM payments WHERE booking_id IN (SELECT id FROM appointments WHERE booked_by_user_id IN (${demoIds}) AND work_date = '${today}')`, t);
+      await del(`DELETE FROM appointments WHERE booked_by_user_id IN (${demoIds}) AND work_date = '${today}'`, t);
       for (const s of slots) {
         await del(
-          `UPDATE schedules SET current_patients = (SELECT COUNT(*) FROM bookings WHERE doctor_id = ${Number(s.doctor_id)} AND work_date = '${today}' AND time_code = '${String(s.time_code).replace(/'/g, "")}' AND status_code <> 'S4'),
+          `UPDATE schedules SET current_patients = (SELECT COUNT(*) FROM appointments WHERE doctor_id = ${Number(s.doctor_id)} AND work_date = '${today}' AND time_code = '${String(s.time_code).replace(/'/g, "")}' AND status IN ('HELD','CONFIRMED','FULFILLED')),
                status = IF(status = 'booked' AND current_patients < max_patients, 'available', status)
            WHERE doctor_id = ${Number(s.doctor_id)} AND work_date = '${today}' AND time_code = '${String(s.time_code).replace(/'/g, "")}'`, t
         );
@@ -76,15 +76,15 @@ const del = async (sql, t) => {
       // 3. Dữ liệu rác của test (vé của phòng test + lịch hẹn của người dùng test đã bị xoá ở bước 1 nếu thuộc hôm nay; xoá nốt phần còn lại)
       await del(`DELETE FROM payments WHERE queue_ticket_id IN (SELECT id FROM queue_tickets WHERE room_id IN (${debrisRooms}))`, t);
       await del(`DELETE FROM queue_tickets WHERE room_id IN (${debrisRooms})`, t);
-      await del(`DELETE FROM payments WHERE booking_id IN (SELECT id FROM bookings WHERE patient_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers}))`, t);
-      await del(`DELETE FROM queue_tickets WHERE booking_id IN (SELECT id FROM bookings WHERE patient_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers}))`, t);
-      await del(`DELETE FROM bookings WHERE patient_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers})`, t);
+      await del(`DELETE FROM payments WHERE booking_id IN (SELECT id FROM appointments WHERE booked_by_user_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers}))`, t);
+      await del(`DELETE FROM queue_tickets WHERE booking_id IN (SELECT id FROM appointments WHERE booked_by_user_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers}))`, t);
+      await del(`DELETE FROM appointments WHERE booked_by_user_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers})`, t);
       await del(`DELETE FROM schedules WHERE doctor_id IN (${debrisUsers}) OR room_id IN (${debrisRooms})`, t);
       await del(`DELETE FROM rooms WHERE id IN (${debrisRooms})`, t);
       // (liên kết tài khoản–bệnh nhân xoá theo người dùng nhờ ON DELETE CASCADE)
       await del(`DELETE FROM users WHERE id IN (${debrisUsers})`, t); // hồ sơ bác sĩ test xoá theo (ON DELETE CASCADE)
       // Bệnh nhân (kể cả vãng lai) không còn tài khoản/vé/lịch hẹn/bệnh án nào tham chiếu
-      await del(`DELETE p FROM patients p LEFT JOIN account_patients a ON a.patient_id = p.id LEFT JOIN queue_tickets t2 ON t2.patient_profile_id = p.id LEFT JOIN bookings b ON b.patient_profile_id = p.id LEFT JOIN medical_records m ON m.patient_profile_id = p.id WHERE a.id IS NULL AND t2.id IS NULL AND b.id IS NULL AND m.id IS NULL`, t);
+      await del(`DELETE p FROM patients p LEFT JOIN account_patients a ON a.patient_id = p.id LEFT JOIN queue_tickets t2 ON t2.patient_profile_id = p.id LEFT JOIN appointments b ON b.patient_id = p.id LEFT JOIN medical_records m ON m.patient_profile_id = p.id WHERE a.id IS NULL AND t2.id IS NULL AND b.id IS NULL AND m.id IS NULL`, t);
       // Chuyên khoa tạm do test cân bằng tải tạo ra: không có bản dịch và không ai tham chiếu
       await del(
         `DELETE FROM specialties WHERE id NOT IN (SELECT specialty_id FROM specialty_translations)

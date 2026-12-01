@@ -72,11 +72,10 @@ let getPatientAppointments = async (patientId) => {
     if (!patientId) {
       return { errCode: 1, errMessage: "Missing required parameter: patientId" };
     }
-    const appointments = await db.Booking.findAll({
-      where: { patientId },
+    const appointments = await db.Appointment.findAll({
+      where: { bookedByUserId: patientId },
       include: [
         { model: db.AllCode, as: "timeTypeDataPatient", attributes: ["valueEn", "valueVi"] },
-        { model: db.AllCode, as: "statusDataPatient", attributes: ["valueEn", "valueVi"] },
         {
           model: db.User,
           as: "doctorData",

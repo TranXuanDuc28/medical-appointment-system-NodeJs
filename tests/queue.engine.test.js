@@ -73,7 +73,7 @@ const cleanup = async (ctx) => {
   if (tids.length) await db.Payment.destroy({ where: { queueTicketId: tids } }); // hoá đơn vãng lai tham chiếu vé (RESTRICT)
   if (tids.length) await db.QueueEvent.destroy({ where: { ticketId: tids } });
   await db.QueueTicket.destroy({ where: { roomId: created.rooms } });
-  if (uids.length) await db.Booking.destroy({ where: { patientId: uids } });
+  if (uids.length) await db.Appointment.destroy({ where: { bookedByUserId: uids } });
   if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
   await db.Room.destroy({ where: { id: created.rooms } });
   if (uids.length) {
@@ -295,8 +295,8 @@ test("vắng mặt: cần gọi đủ 3 lần; lần 1 xếp lại cuối hàng,
     const final = await queue.markNoShow({ ticketId: ticket.id, actor: d1.actor });
     assert.equal(final.status, "NO_SHOW");
     await sleep(100); // postCommit huỷ lịch hẹn
-    const bk = await db.Booking.findOne({ where: { id: b.bookingId }, raw: true });
-    assert.equal(bk.statusId, "S4", "lịch hẹn bị huỷ sau lần vắng mặt thứ 2");
+    const bk = await db.Appointment.findOne({ where: { id: b.bookingId }, raw: true });
+    assert.equal(bk.status, "NO_SHOW", "lịch hẹn chuyển NO_SHOW sau lần vắng mặt thứ 2");
     assert.equal(bk.cancelReason, "NO_SHOW");
     const events = (await db.QueueEvent.findAll({ where: { ticketId: ticket.id }, raw: true })).map((e) => e.eventType);
     assert.ok(events.includes("NO_SHOW_REQUEUE") && events.includes("NO_SHOW"));
@@ -428,7 +428,7 @@ test("check-in bằng mã vé (code) như bằng bookingId: nhân viên tra mọ
   try {
     const mine = await makeConfirmedBooking(ctx, d1, "T1", "codeown");
     const other = await makeConfirmedBooking(ctx, d1, "T2", "codeoth");
-    const codeOf = async (b) => (await db.Booking.findOne({ where: { id: b.bookingId }, attributes: ["code"], raw: true })).code;
+    const codeOf = async (b) => (await db.Appointment.findOne({ where: { id: b.bookingId }, attributes: ["code"], raw: true })).code;
     const myCode = await codeOf(mine);
     const otherCode = await codeOf(other);
     assert.match(myCode, /^[A-Z0-9]{8}$/, "mã vé 8 ký tự");
@@ -512,7 +512,8 @@ test("thu tiền vãng lai: chỉ vé vãng lai đã khám xong, mỗi vé một
     const b = await makeConfirmedBooking(ctx, d1, "T1", "billbooked");
     const bt = await queue.checkIn({ bookingId: b.bookingId, actor: receptionist });
     await expectErr(billing.billWalkIn({ ticketId: bt.id, amount: 150000, actor: cashier }), "NOT_ALLOWED");
-    assert.equal(bt.booking.status, "S2", "vé trả trạng thái lịch hẹn (S2 = chưa lập đơn thuốc/hoá đơn) để giao diện nhắc bác sĩ");
+    assert.equal(bt.booking.status, "CONFIRMED", "vé trả trạng thái lịch hẹn (CONFIRMED = chưa khám xong, chưa lập đơn thuốc/hoá đơn) để giao diện nhắc bác sĩ");
+    assert.equal(bt.booking.billingStage, "NONE");
 
     // Ràng buộc DB: hoá đơn phải gắn lịch hẹn hoặc vé
     await assert.rejects(db.Payment.create({ amount: 1, paymentMethod: "CASH" }), /chk_payments_subject|constraint/i);

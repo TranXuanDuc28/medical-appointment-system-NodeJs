@@ -39,9 +39,9 @@ const cleanup = async (db, doctorId, workDate) => {
     where: { email: { [db.Sequelize.Op.like]: "bktest-%" } }, attributes: ["id"], raw: true, paranoid: false,
   });
   const ids = users.map((u) => u.id);
-  await db.Booking.destroy({ where: { doctorId, workDate } });
+  await db.Appointment.destroy({ where: { doctorId, workDate } });
   if (ids.length) {
-    await db.Booking.destroy({ where: { patientId: ids } });
+    await db.Appointment.destroy({ where: { bookedByUserId: ids } });
     await db.User.destroy({ where: { id: ids }, force: true });
     await require("../src/utils/devPurge").dropOrphanPatients(db);
   }
@@ -62,10 +62,10 @@ test("12 yêu cầu đồng thời vào slot sức chứa 2 -> đúng 2 thành c
     assert.equal(Number(slot.currentNumber), 2);
 
     // Mỗi booking có mã vé, hash token và hạn giữ chỗ; token gốc không lưu trong DB
-    const row = await db.Booking.findOne({ where: { id: ok[0].booking.id }, raw: true });
+    const row = await db.Appointment.findOne({ where: { id: ok[0].booking.id }, raw: true });
     assert.ok(row.code && row.confirmTokenHash && row.holdExpiresAt);
     assert.notEqual(row.confirmTokenHash, ok[0].booking.token);
-    assert.ok(row.patientProfileId, "tự tạo hồ sơ SELF cho bệnh nhân");
+    assert.ok(row.patientId, "tự tạo hồ sơ SELF cho bệnh nhân");
 
     // Huỷ 1 booking -> slot nhả chỗ, đặt lại được
     const cancelled = await booking.cancelBookingById(ok[0].booking.id, { force: true });
@@ -96,8 +96,8 @@ test("cùng một bệnh nhân không giữ 2 lịch cùng khung giờ; xác nh�
     assert.equal(bad.errCode, 2);
     const ok = await booking.verifyBooking({ token: first.booking.token, doctorId: doctor.id });
     assert.equal(ok.errCode, 0);
-    const row = await db.Booking.findOne({ where: { id: first.booking.id }, raw: true });
-    assert.equal(row.statusId, "S2");
+    const row = await db.Appointment.findOne({ where: { id: first.booking.id }, raw: true });
+    assert.equal(row.status, "CONFIRMED");
     assert.ok(row.confirmedAt);
   } finally {
     await cleanup(db, doctor.id, workDate);
@@ -111,7 +111,7 @@ test("booking S1 quá hạn giữ chỗ được nhả bởi sweeper và không 
     const r = await booking.createBooking(mk("exp"));
     assert.equal(r.errCode, 0);
     assert.equal((await booking.createBooking(mk("exp2"))).errCode, 4, "slot đang bị giữ chỗ");
-    await db.Booking.update({ holdExpiresAt: new Date(Date.now() - 3600 * 1000) }, { where: { id: r.booking.id } });
+    await db.Appointment.update({ holdExpiresAt: new Date(Date.now() - 3600 * 1000) }, { where: { id: r.booking.id } });
     const released = await booking.releaseExpiredHolds();
     assert.ok(released >= 1);
     const slot = await db.Schedule.findOne({ where: { doctorId: doctor.id, workDate, timeType: "T1" }, raw: true });

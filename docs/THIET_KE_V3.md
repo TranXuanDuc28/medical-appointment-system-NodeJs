@@ -1,6 +1,6 @@
 # Thiết kế lại v3: lấy "lượt khám" làm trung tâm cho một phòng khám đa khoa
 
-> Trạng thái: **ĐÃ CHỐT 01/12/2026 (bốn quyết định ở mục 6) — đang thực hiện, pha 0–1 xong.** Tác giả: nhóm backend.
+> Trạng thái: **ĐÃ CHỐT 01/12/2026 (bốn quyết định ở mục 6) — đang thực hiện, pha 0, 1, 3 xong.** Tác giả: nhóm backend.
 > Mục tiêu: hệ thống khớp quy trình khám thực tế của một **phòng khám đa khoa** (một cơ sở), không còn các điểm vá do mô hình dữ liệu.
 
 ## 1. Nguyên tắc
@@ -181,3 +181,21 @@ Thứ tự thực hiện: **0 → 1 → 3 → 4 → 5 → 2 → 6 → 7**. Pha 3
 - **Quyền riêng tư:** tìm bệnh nhân chỉ dành cho người có quyền đăng ký vãng lai (lễ tân); điều dưỡng, bệnh nhân bị 403.
 - **Test:** 122/122 có DB (117 + 5 mới: vãng lai là người thật, tái khám bằng patientId, ngày sinh → ưu tiên, tìm kiếm, liên kết SELF); E2E API 114 đạt, trình duyệt 70 đạt, 0 lỗi. Test/script dùng `dropOrphanPatients` để dọn bệnh nhân vãng lai do test tạo.
 - **Cố ý để lại cho pha sau:** cột vẫn tên `patient_profile_id` (đổi thành `patient_id` ở pha 3–4 khi đổi tên `bookings`/`queue_tickets`); `walk_in_name/phone` trên vé vẫn được ghi song song (bỏ ở pha 4). `scripts/legacy-fixture.js` chỉ chạy trên schema v2; các pha sau dùng dump `fixture-v2.sql` rồi cho migration chạy lên.
+
+### Pha 3 — lịch hẹn theo vòng đời riêng (XONG 01/12)
+Làm hai bước, mỗi bước xanh toàn bộ rồi mới sang bước sau (commit riêng).
+
+**3a — trạng thái** (migration `20261206000000-appointment-status`, hoàn tác được):
+- `status_code` S1–S6 → `status` ENUM(HELD, CONFIRMED, FULFILLED, CANCELLED, EXPIRED, NO_SHOW) + `billing_stage` ENUM(NONE, EXAMINED, UNPAID, PAID). Ánh xạ: S1→HELD · S2→CONFIRMED · S3→FULFILLED/EXAMINED · S6→FULFILLED/UNPAID · S5→FULFILLED/PAID · S4→CANCELLED, trừ lý do `HOLD_EXPIRED`→EXPIRED và `NO_SHOW`→NO_SHOW (nên hết hạn giữ chỗ và vắng mặt giờ phân biệt được với huỷ). Cột sinh `holder_flag` → `holds_slot`; khoá "một bệnh nhân không giữ hai lịch cùng khung giờ" giữ ý nghĩa.
+- `billing_stage` là **cột tạm** của luồng thu tiền cũ (bác sĩ lập đơn → thu ngân) để luồng đó chạy nguyên logic; pha 5 chuyển sang hoá đơn rồi **bỏ cột này**. `src/utils/appointmentStatus.js` có `legacyWhere/legacyUpdate/legacyCodeOf` và thuộc tính ảo `statusId` / `statusDataPatient` trên model để API và code cũ vẫn đọc/ghi mã S — **bỏ ở pha 5–6** cùng lớp `legacy*`.
+- API hàng đợi trả `booking.status` mới (CONFIRMED…) và `billingStage`; bảng bác sĩ ở frontend đọc `CONFIRMED`.
+
+**3b — đổi tên** (migration `20261207000000-appointments-rename`, hoàn tác được): `bookings` → `appointments`; `patient_id` → `booked_by_user_id` (tài khoản đặt lịch); `patient_profile_id` → `patient_id` (người được khám); đổi tên 8 chỉ mục và 3 khoá ngoại (`fk_appointments_*`). Model `Booking` → `Appointment`; trong code `patientId` của lịch hẹn **đổi nghĩa** từ "tài khoản" sang "người bệnh" (tài khoản là `bookedByUserId`) — làm theo hai bước (đổi tên thuộc tính bằng ánh xạ `field` trước khi đổi cột) để test bắt lỗi ngữ nghĩa. API cũ giữ nguyên hình dạng nhờ `bookingOf`: `patientId` = tài khoản đặt lịch, `patientProfileId` = người được khám (test đặc tả `legacy.flow` ghim hợp đồng này).
+- **Cố ý chưa đổi:** cột `booking_id` của `queue_tickets` (→ `visits.appointment_id`, pha 4), `medical_records`, `payments` (→ `encounters`, `invoices`, pha 5) vì chúng sắp bị thay; khoá slot vẫn là (`doctor_id, work_date, time_code`) cho đến pha 2 (→ `slot_id`).
+
+**Diễn tập & kiểm chứng**
+- Dữ liệu mẫu `fixture-v2` chạy lên 1 → 3a → 3b: 19/19 chỉ số khớp ở mỗi bước (kể cả `appointments_by_billing_stage` và `appointments_closed_reason`); hoàn tác 3b, 3b+3a rồi chạy lại đều khớp. Ca EXPIRED (không có trong dữ liệu mẫu gốc) được thử riêng bằng cách đặt `HOLD_EXPIRED` rồi chạy lên.
+- CSDL demo thật: sao lưu trước mỗi bước, 19/19 chỉ số khớp ngay sau di chuyển.
+- `RUN_DB_TESTS=1 npm test`: 122/122 sau 3a và sau 3b. E2E API 119 đạt, trình duyệt 70 đạt, 0 lỗi, 0 mục bỏ qua.
+- Lưu ý: `scripts/smoke-doctor.js` (chạy tay) hỏng ở bước đọc "bác sĩ nổi bật" (dữ liệu demo không có thông tin hiển thị cho hàm đó) — không liên quan pha này; luồng S2→S3→S6→S5 và webhook đã có test riêng (`legacy.flow`, `payment.security`).
+- Bài học quy trình: không thử hoàn tác bằng *bản sửa* của migration trên CSDL đã lên bằng bản cũ (DDL của MySQL không nằm trong giao dịch → trạng thái lửng); luôn khôi phục dump sạch rồi chạy lại cả chu trình.

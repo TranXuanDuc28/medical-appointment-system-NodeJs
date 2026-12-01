@@ -52,21 +52,21 @@ const setup = async () => {
     if (made) created.schedules.push(sch.id);
     const u = await db.User.create({ email: `paytest-${n}-${Date.now()}@example.com`, firstName: "P", lastName: `T${n}`, roleId: "R3", isActive: true, tokenVersion: 0 });
     created.users.push(u.id);
-    const b = await db.Booking.create({ code: `PY${Date.now() % 1e8}${n}`.slice(0, 16), doctorId: doc.doctorId, workDate: DATE, timeType: tc, patientId: u.id, statusId, source: "ONLINE" });
+    const b = await db.Appointment.create({ code: `PY${Date.now() % 1e8}${n}`.slice(0, 16), doctorId: doc.doctorId, workDate: DATE, timeType: tc, bookedByUserId: u.id, statusId, source: "ONLINE" });
     created.bookings.push(b.id);
     if (invoiceAmount !== undefined) {
       await db.Payment.create({ bookingId: b.id, amount: invoiceAmount, cashier: "Chờ thanh toán", paymentMethod: "CASH", description: JSON.stringify({ examinationFee: invoiceAmount, totalFee: invoiceAmount }) });
     }
     return Number(b.id);
   };
-  const statusOf = async (id) => (await db.Booking.findOne({ where: { id }, attributes: ["statusId"], raw: true })).statusId;
+  const statusOf = async (id) => (await db.Appointment.findOne({ where: { id }, raw: false })).statusId;
   const webhook = (bookingId, amount, tid) =>
     svc.postConfirmPayment({ data: { description: `BOOKING${bookingId}`, amount, tid: tid || `t-${bookingId}-${Date.now()}-${Math.random()}` } }, null);
 
   const cleanup = async () => {
     payOS.paymentRequests.create = realCreate;
     await db.Payment.destroy({ where: { bookingId: created.bookings } });
-    await db.Booking.destroy({ where: { id: created.bookings } });
+    await db.Appointment.destroy({ where: { id: created.bookings } });
     if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
     if (created.users.length) await db.User.destroy({ where: { id: created.users }, force: true });
   };

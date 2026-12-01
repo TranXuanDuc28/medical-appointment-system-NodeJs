@@ -586,12 +586,12 @@ let getPackageBookingSlots = async (req, res) => {
             if (doctorId && doctorId !== 'auto') {
                 // Patient explicitly selected a specific doctor
                 let targetDoc = availableDoctors.find(d => String(d.id) === String(doctorId)) || availableDoctors[0];
-                let bookedCount = await db.Booking.count({
+                let bookedCount = await db.Appointment.count({
                     where: {
                         doctorId: targetDoc.id,
                         workDate: workDate,
                         timeType: slotDef.key,
-                        statusId: { [Op.in]: ['S1', 'S2'] }
+                        status: { [Op.in]: ['HELD', 'CONFIRMED'] }
                     }
                 });
 
@@ -609,12 +609,12 @@ let getPackageBookingSlots = async (req, res) => {
                 // Auto / Load-balanced assignment
                 let doctorLoads = [];
                 for (let doc of availableDoctors) {
-                    let bookedCount = await db.Booking.count({
+                    let bookedCount = await db.Appointment.count({
                         where: {
                             doctorId: doc.id,
                             workDate: workDate,
                             timeType: slotDef.key,
-                            statusId: { [Op.in]: ['S1', 'S2'] }
+                            status: { [Op.in]: ['HELD', 'CONFIRMED'] }
                         }
                     });
                     doctorLoads.push({

@@ -182,8 +182,8 @@ const assertDoctorOf = (ticket, actor) => {
 const assertOwnerOrStaff = async (ticket, actor, t) => {
   if (has(actor, P.CHECKIN)) return;
   if (ticket.bookingId) {
-    const booking = await db.Booking.findOne({ where: { id: ticket.bookingId }, attributes: ["patientId"], raw: true, transaction: t });
-    if (booking && String(booking.patientId) === String(actor.id)) return;
+    const booking = await db.Appointment.findOne({ where: { id: ticket.bookingId }, attributes: ["bookedByUserId"], raw: true, transaction: t });
+    if (booking && String(booking.bookedByUserId) === String(actor.id)) return;
   }
   throw forbid();
 };
@@ -246,8 +246,8 @@ const afterCommit = (ticket, event, extra = {}) => {
 
 const patientUserIdOf = async (ticket) => {
   if (!ticket.bookingId) return null;
-  const b = await db.Booking.findOne({ where: { id: ticket.bookingId }, attributes: ["patientId"], raw: true });
-  return b ? Number(b.patientId) : null;
+  const b = await db.Appointment.findOne({ where: { id: ticket.bookingId }, attributes: ["bookedByUserId"], raw: true });
+  return b ? Number(b.bookedByUserId) : null;
 };
 
 /** Chạy thao tác trong transaction, commit rồi phát sự kiện + trả vé đã serialize (kèm ETA). */
@@ -304,15 +304,15 @@ const checkIn = async ({ bookingId, code, actor }) =>
     else {
       const c = String(code || "").trim().toUpperCase();
       if (!/^[A-Z0-9]{4,16}$/.test(c)) throw new QueueError("BAD_REQUEST", "Cần mã lịch hẹn (bookingId) hoặc mã vé hợp lệ (4–16 ký tự chữ/số)", 400);
-      where = { code: c, ...(has(actor, P.CHECKIN) ? {} : { patientId: actor.id }) };
+      where = { code: c, ...(has(actor, P.CHECKIN) ? {} : { bookedByUserId: actor.id }) };
     }
-    const booking = await lockRow(db.Booking, where, t);
+    const booking = await lockRow(db.Appointment, where, t);
     if (!booking) throw notFound("Không tìm thấy lịch hẹn");
-    const profile = booking.patientProfileId
-      ? await db.Patient.findOne({ where: { id: booking.patientProfileId }, attributes: ["dateOfBirth"], raw: true, transaction: t })
+    const profile = booking.patientId
+      ? await db.Patient.findOne({ where: { id: booking.patientId }, attributes: ["dateOfBirth"], raw: true, transaction: t })
       : null;
-    if (!has(actor, P.CHECKIN) && String(booking.patientId) !== String(actor.id)) throw forbid();
-    if (booking.statusId !== "S2") throw new QueueError("BOOKING_NOT_CONFIRMED", "Lịch hẹn chưa được xác nhận hoặc đã bị huỷ/hoàn tất", 409);
+    if (!has(actor, P.CHECKIN) && String(booking.bookedByUserId) !== String(actor.id)) throw forbid();
+    if (booking.status !== "CONFIRMED") throw new QueueError("BOOKING_NOT_CONFIRMED", "Lịch hẹn chưa được xác nhận hoặc đã bị huỷ/hoàn tất", 409);
     if (booking.workDate !== todayDate()) throw new QueueError("NOT_TODAY", "Chỉ check-in được trong đúng ngày khám", 409);
 
     const existing = await lockRow(db.QueueTicket, { bookingId: booking.id }, t);
@@ -328,23 +328,23 @@ const checkIn = async ({ bookingId, code, actor }) =>
     const sortAt = computeSortAt({ source: "BOOKED", slotStart, checkInAt: now, priority });
 
     if (existing) {
-      if (ACTIVE_STATUSES.includes(existing.status)) return { ticket: existing, extra: { idempotent: true, patientUserId: Number(booking.patientId) } };
+      if (ACTIVE_STATUSES.includes(existing.status)) return { ticket: existing, extra: { idempotent: true, patientUserId: Number(booking.bookedByUserId) } };
       if (existing.status === STATUS.CANCELLED) {
         assertTransition(EVENT.REVIVE, existing);
         await existing.update({ status: STATUS.WAITING, checkInAt: now, sortAt, priority, callCount: 0, calledAt: null }, { transaction: t });
         await logEvent(existing.id, EVENT.REVIVE, actor, { sortAt }, t);
-        return { ticket: existing, extra: { patientUserId: Number(booking.patientId) } };
+        return { ticket: existing, extra: { patientUserId: Number(booking.bookedByUserId) } };
       }
       throw new QueueError("TICKET_CLOSED", "Lượt khám của lịch hẹn này đã kết thúc", 409);
     }
 
     const room = await resolveRoom({ doctorId: booking.doctorId, workDate: booking.workDate, timeType: booking.timeType }, t);
     const ticket = await createTicket(
-      { bookingId: booking.id, roomId: room.id, doctorId: booking.doctorId, patientProfileId: booking.patientProfileId, ticketDate: booking.workDate,
+      { bookingId: booking.id, roomId: room.id, doctorId: booking.doctorId, patientProfileId: booking.patientId, ticketDate: booking.workDate,
         shift, source: "BOOKED", priority, checkInAt: now, sortAt },
       actor, EVENT.CHECK_IN, t
     );
-    return { ticket, extra: { patientUserId: Number(booking.patientId) } };
+    return { ticket, extra: { patientUserId: Number(booking.bookedByUserId) } };
   }, { event: EVENT.CHECK_IN });
 
 /**
@@ -384,7 +384,7 @@ const loadWalkInCandidates = async ({ specialtyId, clinicId, priority = "NORMAL"
 
   const [tickets, bookings, users] = await Promise.all([
     db.QueueTicket.findAll({ where: { doctorId: { [Op.in]: dutyIds }, ticketDate: today, status: { [Op.in]: ACTIVE_STATUSES } }, raw: true }),
-    db.Booking.findAll({ where: { doctorId: { [Op.in]: dutyIds }, workDate: today, statusId: "S2" }, attributes: ["id", "doctorId", "timeType"], raw: true }),
+    db.Appointment.findAll({ where: { doctorId: { [Op.in]: dutyIds }, workDate: today, status: "CONFIRMED" }, attributes: ["id", "doctorId", "timeType"], raw: true }),
     db.User.findAll({ where: { id: { [Op.in]: dutyIds } }, attributes: ["id", "firstName", "lastName"], raw: true }),
   ]);
   const ticketed = new Set(
@@ -733,7 +733,7 @@ const TICKET_INCLUDE = [
   { model: db.User, as: "doctor", attributes: ["id", "firstName", "lastName"] },
   { model: db.Patient, as: "profile", attributes: ["id", "fullName", "dateOfBirth", "phoneNumber"], required: false },
   {
-    model: db.Booking, as: "booking", attributes: ["id", "code", "patientId", "timeType", "statusId"], required: false,
+    model: db.Appointment, as: "booking", attributes: ["id", "code", "bookedByUserId", "timeType", "status", "billingStage"], required: false,
     include: [{ model: db.User, as: "patientData", attributes: ["firstName", "lastName"] }],
   },
 ];
@@ -762,7 +762,7 @@ const publicTicket = (t, eta) => {
     room: t.room ? { id: Number(t.room.id), code: t.room.code, name: t.room.name, floor: t.room.floor } : { id: Number(t.roomId) },
     doctor: t.doctor ? { id: Number(t.doctor.id), name: `${t.doctor.firstName} ${t.doctor.lastName}`.trim() } : { id: Number(t.doctorId) },
     patientName, patientId: t.profile && t.profile.id ? Number(t.profile.id) : null,
-    booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code, status: t.booking.statusId } : null,
+    booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code, status: t.booking.status, billingStage: t.booking.billingStage } : null,
     checkInAt: t.checkInAt, calledAt: t.calledAt, startedAt: t.startedAt, finishedAt: t.finishedAt,
     callCount: t.callCount, postponedCount: t.postponedCount,
     ...(eta ? { aheadCount: eta.aheadCount, estimatedWaitMin: eta.waitMinutes, estimatedStartAt: eta.estimatedStartAt, etaBasis: eta.basis,
@@ -868,7 +868,7 @@ const getTriageList = async ({ actor }) => {
 /** Vé hôm nay của bệnh nhân (kèm vị trí và ETA). */
 const getMyTickets = async ({ userId }) => {
   const ticketDate = todayDate();
-  const bookings = await db.Booking.findAll({ where: { patientId: userId, workDate: ticketDate }, attributes: ["id"], raw: true });
+  const bookings = await db.Appointment.findAll({ where: { bookedByUserId: userId, workDate: ticketDate }, attributes: ["id"], raw: true });
   if (!bookings.length) return [];
   const rows = await loadPlain({ bookingId: { [Op.in]: bookings.map((b) => b.id) }, ticketDate });
   const cache = new Map();
@@ -905,8 +905,8 @@ const getActiveTicketsForPush = async ({ doctorId, ticketDate }) => {
   const rows = await loadPlain({ doctorId, ticketDate, status: { [Op.in]: ACTIVE_STATUSES } });
   const etas = await etaForDoctor(doctorId, ticketDate);
   return rows
-    .filter((t) => t.booking && t.booking.patientId)
-    .map((t) => ({ patientUserId: Number(t.booking.patientId), ticket: publicTicket(t, etas.get(Number(t.id))) }));
+    .filter((t) => t.booking && t.booking.bookedByUserId)
+    .map((t) => ({ patientUserId: Number(t.booking.bookedByUserId), ticket: publicTicket(t, etas.get(Number(t.id))) }));
 };
 
 /** Snapshot đầy đủ của phòng để đẩy qua socket (TV + bảng bác sĩ). */

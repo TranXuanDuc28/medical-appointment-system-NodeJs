@@ -17,7 +17,7 @@ module.exports = (sequelize, DataTypes) => {
     { tableName: "symptom_intakes", updatedAt: false }
   );
   SymptomIntake.associate = (models) => {
-    SymptomIntake.belongsTo(models.Booking, { foreignKey: "bookingId", as: "booking" });
+    SymptomIntake.belongsTo(models.Appointment, { foreignKey: "bookingId", as: "booking" });
     SymptomIntake.belongsTo(models.Specialty, { foreignKey: "suggestedSpecialtyId", as: "suggestedSpecialty" });
   };
   return SymptomIntake;
