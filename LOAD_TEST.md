@@ -45,6 +45,27 @@ Cả ba: 0 lỗi, 0 trùng số thứ tự, mọi vé `DONE`. p95 "gọi số �
 
 Sửa: `slotInfo` nhận và dùng `transaction`; đặt pool tường minh `DB_POOL_MAX` (mặc định 20). Kiểm chứng: với **pool vẫn 5** kịch bản 100 bệnh nhân đạt (100/100), nghĩa là lỗi hết nhờ sửa truy vấn chứ không phải nhờ pool lớn hơn.
 
+## Đo lại sau các thay đổi tính năng (01/12/2026)
+
+Sau 28/11 đã thêm: tra cứu check-in theo mã vé, danh sách phân loại khẩn cấp, thu tiền vãng lai, cửa sổ tự check-in, vé trả thêm trạng thái lịch hẹn. Đo lại để kiểm tra không làm chậm đường nóng.
+
+**Môi trường khác lần 28/11:** MySQL chạy **trong Docker** (qua cổng 3307) thay vì MySQL cục bộ, cùng lúc có 5 container khác đang chạy; server vẫn 1 tiến trình (`babel-node`), client chạy cùng máy, AI Service tắt, Redis không có. Vì vậy số tuyệt đối **không so trực tiếp** với bảng 28/11. Để so công bằng, bản mã **cũ** (`0ea7032`, ngay sau tối ưu bão check-in, trước các thay đổi trên) được đo lại **trên cùng môi trường, cùng phiên**.
+
+| Cấu hình | Bản mã | Check-in p95 (từng lần chạy) | Gọi số → TV p95 | Lỗi / trùng số / overbooking |
+|---|---|---|---|---|
+| 100 BN, 5 phòng | cũ `0ea7032` | 1652 · 1438 ms | 159 · 145 ms | 0 / 0 / 5 trên 5 |
+| 100 BN, 5 phòng | hiện tại | 1604 · 1604 ms | 167 · 158 ms | 0 / 0 / 5 trên 5 |
+| 200 BN, 5 phòng | hiện tại | 2775 ms | 165 ms | 0 / 0 / 5 trên 5 |
+| 200 BN, 10 phòng | cũ `0ea7032` | 2543 · 6873 ms | 347 · 339 ms | 0 / 0 / 5 trên 5 |
+| 200 BN, 10 phòng | hiện tại | 4009 · 2653 · 3081 ms | 468 · 335 · 354 ms | 0 / 0 / 5 trên 5 |
+
+**Kết luận:** không thấy hồi quy: ở cả hai cấu hình có đo song song, bản hiện tại nằm trong dải dao động của bản cũ (100 BN/5 phòng gần như trùng; 200 BN/10 phòng cũ dao động 2,5–6,9 s, hiện tại 2,7–4,0 s). 0 lỗi HTTP/socket, 0 trùng số, overbooking 5/5, mọi vé `DONE`. p95 "gọi số → TV/điện thoại" tối đa **468 ms** (ngưỡng 1000 ms), đạt ở mọi lần chạy.
+
+**Điều cần nói đúng khi trình bày:**
+- Bão check-in vẫn là điểm chậm nhất: p95 khoảng **1,4–1,7 s với 100 người** và **2,5–6,9 s với 200 người/10 phòng** trong môi trường này (MySQL trong Docker); khoảng 1,0–2,3 s trong lần đo 28/11 với MySQL cục bộ. Chênh lệch giữa hai lần đo đến từ môi trường, không từ mã.
+- Mỗi cấu hình chỉ chạy 1–3 lần; 200 BN/10 phòng dao động rất mạnh nên nên báo **khoảng giá trị**, không báo một con số duy nhất.
+- Chưa đo: nhiều tiến trình server, AI Service bật, mạng thật, chạy kéo dài (như 28/11).
+
 ## Ghi chú vận hành
 
 - `LOAD_TEST_DISABLE_RATE_LIMIT=true` tắt **mọi** giới hạn tần suất. Chỉ dùng khi đo trên máy dev, không bật ở môi trường thật.
