@@ -18,6 +18,8 @@ const rows = async (sql) => (await db.sequelize.query(sql))[0];
 const one = async (sql) => Number(Object.values((await rows(sql))[0])[0]);
 const kv = async (sql) => Object.fromEntries((await rows(sql)).map((r) => [String(r.k), Number(r.n)]));
 const hasTable = async (name) => (await rows(`SHOW TABLES LIKE '${name}'`)).length > 0;
+const hasColumn = async (table, col) => (await rows(`SHOW COLUMNS FROM ${table} LIKE '${col}'`)).length > 0;
+const apptTable = async () => ((await hasTable("appointments")) ? "appointments" : "bookings");
 
 /** Mỗi chỉ số: { v2: async () => giá trị, v3: async () => giá trị } (giá trị là số hoặc object phẳng chuỗi→số). */
 const METRICS = {
@@ -45,15 +47,40 @@ const METRICS = {
     v2: async () => ((await hasTable("account_patients")) ? one("SELECT COUNT(DISTINCT p.id) FROM patients p JOIN account_patients a ON a.patient_id = p.id WHERE p.deleted_at IS NULL") : one("SELECT COUNT(*) FROM patient_profiles WHERE deleted_at IS NULL")),
   },
 
-  // --- đặt lịch (nhóm theo ý nghĩa, không theo mã S1–S6)
+  // --- đặt lịch (nhóm theo ý nghĩa, không theo mã S1–S6). Tự nhận biết schema: trước pha 3 (bookings.status_code), pha 3a (bookings.status), pha 3b (appointments)
   appointments_by_state: {
-    v2: () => kv(`SELECT CASE status_code WHEN 'S1' THEN 'HELD' WHEN 'S2' THEN 'CONFIRMED' WHEN 'S4' THEN 'CANCELLED' ELSE 'FULFILLED' END k, COUNT(*) n
-                  FROM bookings GROUP BY k`),
+    v2: async () => {
+      const t = await apptTable();
+      if (await hasColumn(t, "status")) {
+        return kv(`SELECT CASE status WHEN 'EXPIRED' THEN 'CANCELLED' WHEN 'NO_SHOW' THEN 'CANCELLED' ELSE status END k, COUNT(*) n FROM ${t} GROUP BY k`);
+      }
+      return kv(`SELECT CASE status_code WHEN 'S1' THEN 'HELD' WHEN 'S2' THEN 'CONFIRMED' WHEN 'S4' THEN 'CANCELLED' ELSE 'FULFILLED' END k, COUNT(*) n FROM ${t} GROUP BY k`);
+    },
+  },
+  /** Giai đoạn thu tiền của luồng cũ (S3 chờ thu / S6 chưa thanh toán / S5 đã thanh toán): phải được bảo toàn qua pha 3. */
+  appointments_by_billing_stage: {
+    v2: async () => {
+      const t = await apptTable();
+      if (await hasColumn(t, "billing_stage")) return kv(`SELECT billing_stage k, COUNT(*) n FROM ${t} GROUP BY k`);
+      return kv(`SELECT CASE status_code WHEN 'S3' THEN 'EXAMINED' WHEN 'S6' THEN 'UNPAID' WHEN 'S5' THEN 'PAID' ELSE 'NONE' END k, COUNT(*) n FROM ${t} GROUP BY k`);
+    },
+  },
+  /** Chi tiết lý do không còn hiệu lực (chỉ có từ pha 3a: CANCELLED / EXPIRED / NO_SHOW); trước đó suy ra từ cancel_reason. */
+  appointments_closed_reason: {
+    v2: async () => {
+      const t = await apptTable();
+      if (await hasColumn(t, "status")) return kv(`SELECT status k, COUNT(*) n FROM ${t} WHERE status IN ('CANCELLED','EXPIRED','NO_SHOW') GROUP BY status`);
+      return kv(`SELECT CASE cancel_reason WHEN 'HOLD_EXPIRED' THEN 'EXPIRED' WHEN 'NO_SHOW' THEN 'NO_SHOW' ELSE 'CANCELLED' END k, COUNT(*) n FROM ${t} WHERE status_code = 'S4' GROUP BY k`);
+    },
   },
   /** Mỗi slot không được giữ chỗ quá sức chứa (bất biến, phải luôn = 0). */
   overbooked_slots: {
-    v2: () => one(`SELECT COUNT(*) FROM (SELECT s.id FROM schedules s JOIN bookings b ON b.doctor_id = s.doctor_id AND b.work_date = s.work_date AND b.time_code = s.time_code
-                    AND b.status_code IN ('S1','S2','S3','S5','S6') GROUP BY s.id, s.max_patients HAVING COUNT(*) > s.max_patients) x`),
+    v2: async () => {
+      const t = await apptTable();
+      const holding = (await hasColumn(t, "status")) ? "b.status IN ('HELD','CONFIRMED','FULFILLED')" : "b.status_code IN ('S1','S2','S3','S5','S6')";
+      return one(`SELECT COUNT(*) FROM (SELECT s.id FROM schedules s JOIN ${t} b ON b.doctor_id = s.doctor_id AND b.work_date = s.work_date AND b.time_code = s.time_code
+                   AND ${holding} GROUP BY s.id, s.max_patients HAVING COUNT(*) > s.max_patients) x`);
+    },
   },
 
   // --- lượt khám / hàng đợi

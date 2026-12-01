@@ -59,7 +59,7 @@ const setup = async () => {
     }
     return Number(b.id);
   };
-  const statusOf = async (id) => (await db.Booking.findOne({ where: { id }, attributes: ["statusId"], raw: true })).statusId;
+  const statusOf = async (id) => (await db.Booking.findOne({ where: { id }, raw: false })).statusId;
   const webhook = (bookingId, amount, tid) =>
     svc.postConfirmPayment({ data: { description: `BOOKING${bookingId}`, amount, tid: tid || `t-${bookingId}-${Date.now()}-${Math.random()}` } }, null);
 

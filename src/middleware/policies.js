@@ -8,14 +8,14 @@
 const { P } = require("../config/permissions");
 const { has, forbidden } = require("./ownership");
 
-// Booking đã được xác nhận trở đi mới tính là quan hệ điều trị (S1 = mới giữ chỗ, S4 = đã huỷ không tính)
-const TREATMENT_STATUSES = ["S2", "S3", "S5", "S6"];
+// Lịch hẹn đã được xác nhận trở đi mới tính là quan hệ điều trị (HELD = mới giữ chỗ, CANCELLED/EXPIRED/NO_SHOW không tính)
+const TREATMENT_STATUSES = ["CONFIRMED", "FULFILLED"];
 
 let relationChecker = async (doctorId, patientId) => {
   const db = require("../models/index");
   const { Op } = require("sequelize");
   const n = await db.Booking.count({
-    where: { doctorId, patientId, statusId: { [Op.in]: TREATMENT_STATUSES } },
+    where: { doctorId, patientId, status: { [Op.in]: TREATMENT_STATUSES } },
   });
   return n > 0;
 };

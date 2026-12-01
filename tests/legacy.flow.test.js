@@ -51,7 +51,7 @@ const setup = async () => {
     if (invoice) await db.Payment.create({ bookingId: b.id, amount: invoice.amount, cashier: "Chờ thanh toán", paymentMethod: "CASH", description: JSON.stringify(invoice.breakdown || { examinationFee: invoice.amount, totalFee: invoice.amount }) });
     return { id: Number(b.id), patientId: Number(u.id), timeType: tc, email: u.email };
   };
-  const statusOf = async (id) => (await db.Booking.findOne({ where: { id }, attributes: ["statusId"], raw: true })).statusId;
+  const statusOf = async (id) => (await db.Booking.findOne({ where: { id }, raw: false })).statusId;
   const paymentOf = (id) => db.Payment.findOne({ where: { bookingId: id }, raw: true });
 
   const cleanup = async () => {

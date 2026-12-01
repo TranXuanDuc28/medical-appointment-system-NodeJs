@@ -296,7 +296,7 @@ test("vắng mặt: cần gọi đủ 3 lần; lần 1 xếp lại cuối hàng,
     assert.equal(final.status, "NO_SHOW");
     await sleep(100); // postCommit huỷ lịch hẹn
     const bk = await db.Booking.findOne({ where: { id: b.bookingId }, raw: true });
-    assert.equal(bk.statusId, "S4", "lịch hẹn bị huỷ sau lần vắng mặt thứ 2");
+    assert.equal(bk.status, "NO_SHOW", "lịch hẹn chuyển NO_SHOW sau lần vắng mặt thứ 2");
     assert.equal(bk.cancelReason, "NO_SHOW");
     const events = (await db.QueueEvent.findAll({ where: { ticketId: ticket.id }, raw: true })).map((e) => e.eventType);
     assert.ok(events.includes("NO_SHOW_REQUEUE") && events.includes("NO_SHOW"));
@@ -512,7 +512,8 @@ test("thu tiền vãng lai: chỉ vé vãng lai đã khám xong, mỗi vé một
     const b = await makeConfirmedBooking(ctx, d1, "T1", "billbooked");
     const bt = await queue.checkIn({ bookingId: b.bookingId, actor: receptionist });
     await expectErr(billing.billWalkIn({ ticketId: bt.id, amount: 150000, actor: cashier }), "NOT_ALLOWED");
-    assert.equal(bt.booking.status, "S2", "vé trả trạng thái lịch hẹn (S2 = chưa lập đơn thuốc/hoá đơn) để giao diện nhắc bác sĩ");
+    assert.equal(bt.booking.status, "CONFIRMED", "vé trả trạng thái lịch hẹn (CONFIRMED = chưa khám xong, chưa lập đơn thuốc/hoá đơn) để giao diện nhắc bác sĩ");
+    assert.equal(bt.booking.billingStage, "NONE");
 
     // Ràng buộc DB: hoá đơn phải gắn lịch hẹn hoặc vé
     await assert.rejects(db.Payment.create({ amount: 1, paymentMethod: "CASH" }), /chk_payments_subject|constraint/i);

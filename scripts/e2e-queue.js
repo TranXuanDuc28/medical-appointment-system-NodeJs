@@ -114,7 +114,7 @@ const waitFor = async (events, name, pred = () => true, ms = 4000) => {
     const bookBody = (email) => ({ email, doctorId: doc.id, timeType: "T2", date: dateToMs(today), fullName: "Benh Nhan", selectedGender: "M", address: "Da Nang", phoneNumber: "0900000000", language: "vi", timeString: "9:00", doctorName: "BS" });
     const bk = await new Client().post("/api/patient-book-appointment", bookBody(pat.email));
     check("đặt lịch qua API", bk.body.errCode === 0, bk.body);
-    await db.Booking.update({ statusId: "S2" }, { where: { id: bk.body.bookingId } }); // mô phỏng bấm link email
+    await db.Booking.update({ status: "CONFIRMED" }, { where: { id: bk.body.bookingId } }); // mô phỏng bấm link email
 
     /* ---------- 3 thiết bị: TV + bệnh nhân + bác sĩ ---------- */
     const tvSock = await connectSocket(T.token);

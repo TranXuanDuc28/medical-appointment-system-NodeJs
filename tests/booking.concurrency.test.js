@@ -97,7 +97,7 @@ test("cùng một bệnh nhân không giữ 2 lịch cùng khung giờ; xác nh�
     const ok = await booking.verifyBooking({ token: first.booking.token, doctorId: doctor.id });
     assert.equal(ok.errCode, 0);
     const row = await db.Booking.findOne({ where: { id: first.booking.id }, raw: true });
-    assert.equal(row.statusId, "S2");
+    assert.equal(row.status, "CONFIRMED");
     assert.ok(row.confirmedAt);
   } finally {
     await cleanup(db, doctor.id, workDate);

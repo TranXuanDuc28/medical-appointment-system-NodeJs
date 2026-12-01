@@ -65,7 +65,7 @@ const scanDueReminders = async (now = new Date()) => {
   const from = new Date(now.getTime() - 3 * HOUR).toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }) || todayDate();
   const to = new Date(now.getTime() + 2 * 24 * HOUR).toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" });
   const bookings = await db.Booking.findAll({
-    where: { statusId: "S2", workDate: { [Op.between]: [from, to] } },
+    where: { status: "CONFIRMED", workDate: { [Op.between]: [from, to] } },
     attributes: ["id", "code", "patientId", "doctorId", "workDate", "timeType"],
     raw: true,
   });

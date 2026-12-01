@@ -591,7 +591,7 @@ let getPackageBookingSlots = async (req, res) => {
                         doctorId: targetDoc.id,
                         workDate: workDate,
                         timeType: slotDef.key,
-                        statusId: { [Op.in]: ['S1', 'S2'] }
+                        status: { [Op.in]: ['HELD', 'CONFIRMED'] }
                     }
                 });
 
@@ -614,7 +614,7 @@ let getPackageBookingSlots = async (req, res) => {
                             doctorId: doc.id,
                             workDate: workDate,
                             timeType: slotDef.key,
-                            statusId: { [Op.in]: ['S1', 'S2'] }
+                            status: { [Op.in]: ['HELD', 'CONFIRMED'] }
                         }
                     });
                     doctorLoads.push({

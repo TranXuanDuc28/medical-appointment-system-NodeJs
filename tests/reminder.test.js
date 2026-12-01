@@ -119,7 +119,7 @@ test("scanDueReminders: gửi nhắc 24h đúng 1 lần, 2h riêng, không gửi
 
     // Lịch đã huỷ thì không nhắc
     await s.db.Notification.destroy({ where: { userId: s.patientId } });
-    await s.db.Booking.update({ statusId: "S4" }, { where: { id: s.booking.id } });
+    await s.db.Booking.update({ status: "CANCELLED" }, { where: { id: s.booking.id } });
     r = await reminders.scanDueReminders(new Date(s.slotAt.getTime() - 23 * HOUR));
     assert.equal(r.sent, 0);
   } finally {

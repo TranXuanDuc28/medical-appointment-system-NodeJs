@@ -312,7 +312,7 @@ const checkIn = async ({ bookingId, code, actor }) =>
       ? await db.Patient.findOne({ where: { id: booking.patientProfileId }, attributes: ["dateOfBirth"], raw: true, transaction: t })
       : null;
     if (!has(actor, P.CHECKIN) && String(booking.patientId) !== String(actor.id)) throw forbid();
-    if (booking.statusId !== "S2") throw new QueueError("BOOKING_NOT_CONFIRMED", "Lịch hẹn chưa được xác nhận hoặc đã bị huỷ/hoàn tất", 409);
+    if (booking.status !== "CONFIRMED") throw new QueueError("BOOKING_NOT_CONFIRMED", "Lịch hẹn chưa được xác nhận hoặc đã bị huỷ/hoàn tất", 409);
     if (booking.workDate !== todayDate()) throw new QueueError("NOT_TODAY", "Chỉ check-in được trong đúng ngày khám", 409);
 
     const existing = await lockRow(db.QueueTicket, { bookingId: booking.id }, t);
@@ -384,7 +384,7 @@ const loadWalkInCandidates = async ({ specialtyId, clinicId, priority = "NORMAL"
 
   const [tickets, bookings, users] = await Promise.all([
     db.QueueTicket.findAll({ where: { doctorId: { [Op.in]: dutyIds }, ticketDate: today, status: { [Op.in]: ACTIVE_STATUSES } }, raw: true }),
-    db.Booking.findAll({ where: { doctorId: { [Op.in]: dutyIds }, workDate: today, statusId: "S2" }, attributes: ["id", "doctorId", "timeType"], raw: true }),
+    db.Booking.findAll({ where: { doctorId: { [Op.in]: dutyIds }, workDate: today, status: "CONFIRMED" }, attributes: ["id", "doctorId", "timeType"], raw: true }),
     db.User.findAll({ where: { id: { [Op.in]: dutyIds } }, attributes: ["id", "firstName", "lastName"], raw: true }),
   ]);
   const ticketed = new Set(
@@ -733,7 +733,7 @@ const TICKET_INCLUDE = [
   { model: db.User, as: "doctor", attributes: ["id", "firstName", "lastName"] },
   { model: db.Patient, as: "profile", attributes: ["id", "fullName", "dateOfBirth", "phoneNumber"], required: false },
   {
-    model: db.Booking, as: "booking", attributes: ["id", "code", "patientId", "timeType", "statusId"], required: false,
+    model: db.Booking, as: "booking", attributes: ["id", "code", "patientId", "timeType", "status", "billingStage"], required: false,
     include: [{ model: db.User, as: "patientData", attributes: ["firstName", "lastName"] }],
   },
 ];
@@ -762,7 +762,7 @@ const publicTicket = (t, eta) => {
     room: t.room ? { id: Number(t.room.id), code: t.room.code, name: t.room.name, floor: t.room.floor } : { id: Number(t.roomId) },
     doctor: t.doctor ? { id: Number(t.doctor.id), name: `${t.doctor.firstName} ${t.doctor.lastName}`.trim() } : { id: Number(t.doctorId) },
     patientName, patientId: t.profile && t.profile.id ? Number(t.profile.id) : null,
-    booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code, status: t.booking.statusId } : null,
+    booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code, status: t.booking.status, billingStage: t.booking.billingStage } : null,
     checkInAt: t.checkInAt, calledAt: t.calledAt, startedAt: t.startedAt, finishedAt: t.finishedAt,
     callCount: t.callCount, postponedCount: t.postponedCount,
     ...(eta ? { aheadCount: eta.aheadCount, estimatedWaitMin: eta.waitMinutes, estimatedStartAt: eta.estimatedStartAt, etaBasis: eta.basis,

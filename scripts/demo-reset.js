@@ -61,13 +61,13 @@ const del = async (sql, t) => {
       await del(`DELETE FROM payments WHERE queue_ticket_id IN (${todayTickets})`, t);
       await del(`DELETE FROM queue_tickets WHERE ticket_date = '${today}'`, t);
 
-      // 2. Lịch hẹn demo hôm nay: xoá, rồi tính lại số chỗ đã giữ của các khung giờ bị ảnh hưởng (lịch đã huỷ không giữ chỗ)
+      // 2. Lịch hẹn demo hôm nay: xoá, rồi tính lại số chỗ đã giữ của các khung giờ bị ảnh hưởng (chỉ HELD/CONFIRMED/FULFILLED giữ chỗ)
       const slots = await q(`SELECT DISTINCT doctor_id, time_code FROM bookings WHERE patient_id IN (${demoIds}) AND work_date = '${today}'`, t);
       await del(`DELETE FROM payments WHERE booking_id IN (SELECT id FROM bookings WHERE patient_id IN (${demoIds}) AND work_date = '${today}')`, t);
       await del(`DELETE FROM bookings WHERE patient_id IN (${demoIds}) AND work_date = '${today}'`, t);
       for (const s of slots) {
         await del(
-          `UPDATE schedules SET current_patients = (SELECT COUNT(*) FROM bookings WHERE doctor_id = ${Number(s.doctor_id)} AND work_date = '${today}' AND time_code = '${String(s.time_code).replace(/'/g, "")}' AND status_code <> 'S4'),
+          `UPDATE schedules SET current_patients = (SELECT COUNT(*) FROM bookings WHERE doctor_id = ${Number(s.doctor_id)} AND work_date = '${today}' AND time_code = '${String(s.time_code).replace(/'/g, "")}' AND status IN ('HELD','CONFIRMED','FULFILLED')),
                status = IF(status = 'booked' AND current_patients < max_patients, 'available', status)
            WHERE doctor_id = ${Number(s.doctor_id)} AND work_date = '${today}' AND time_code = '${String(s.time_code).replace(/'/g, "")}'`, t
         );

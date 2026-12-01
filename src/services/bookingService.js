@@ -18,8 +18,9 @@ const db = require("../models/index");
 const { msToDate, dateToMs, todayDate } = require("../utils/dateKey");
 
 const HOLD_MINUTES = Number(process.env.BOOKING_HOLD_MINUTES) || 15;
-const ACTIVE_STATUSES = ["S2", "S3", "S5", "S6"];
-const CANCELLABLE_STATUSES = ["S1", "S2"];
+const { STATUS, statusForCancel } = require("../utils/appointmentStatus");
+const ACTIVE_STATUSES = [STATUS.CONFIRMED, STATUS.FULFILLED];
+const CANCELLABLE_STATUSES = [STATUS.HELD, STATUS.CONFIRMED];
 const GENDER_CODES = new Set(["M", "F", "O"]);
 
 const sha256 = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
@@ -30,8 +31,8 @@ const apiSlotKey = ({ doctorId, workDate, timeType }) => ({ doctorId, date: date
 
 const activeWhere = () => ({
   [Op.or]: [
-    { statusId: { [Op.in]: ACTIVE_STATUSES } },
-    { statusId: "S1", holdExpiresAt: { [Op.gt]: new Date() } },
+    { status: { [Op.in]: ACTIVE_STATUSES } },
+    { status: STATUS.HELD, holdExpiresAt: { [Op.gt]: new Date() } },
   ],
 });
 
@@ -180,7 +181,7 @@ const createBooking = async (data) => {
     const booking = await db.Booking.create(
       {
         code: newTicketCode(),
-        statusId: "S1",
+        status: STATUS.HELD,
         doctorId: slotKey.doctorId,
         workDate: slotKey.workDate,
         timeType: slotKey.timeType,
@@ -236,13 +237,13 @@ const cancelBookingById = async (bookingId, { actor, force = false, reason = nul
         return { errCode: 403, errMessage: "Bạn không có quyền huỷ lịch hẹn này!" };
       }
     }
-    if (!CANCELLABLE_STATUSES.includes(booking.statusId)) {
+    if (!CANCELLABLE_STATUSES.includes(booking.status)) {
       await t.rollback();
       return { errCode: 3, errMessage: "Lịch hẹn ở trạng thái hiện tại không thể huỷ!" };
     }
     const slotKey = { doctorId: booking.doctorId, workDate: booking.workDate, timeType: booking.timeType };
     await lockSlot(slotKey, t);
-    await booking.update({ statusId: "S4", cancelledAt: new Date(), cancelReason: reason }, { transaction: t });
+    await booking.update({ status: statusForCancel(reason), cancelledAt: new Date(), cancelReason: reason }, { transaction: t });
     await refreshSlot(slotKey, t);
     await t.commit();
     await clearScheduleCache();
@@ -259,7 +260,7 @@ const cancelBookingById = async (bookingId, { actor, force = false, reason = nul
 const verifyBooking = async ({ token, doctorId }) => {
   if (!token || !doctorId) return { errCode: 1, errMessage: "Missing parameter" };
   const booking = await db.Booking.findOne({
-    where: { doctorId, confirmTokenHash: sha256(token), statusId: "S1" },
+    where: { doctorId, confirmTokenHash: sha256(token), status: STATUS.HELD },
     raw: false,
   });
   if (!booking) {
@@ -269,14 +270,14 @@ const verifyBooking = async ({ token, doctorId }) => {
     await cancelBookingById(booking.id, { force: true, reason: "HOLD_EXPIRED" });
     return { errCode: 3, errMessage: "Liên kết xác nhận đã hết hạn, vui lòng đặt lại lịch!" };
   }
-  await booking.update({ statusId: "S2", confirmedAt: new Date(), holdExpiresAt: null });
+  await booking.update({ status: STATUS.CONFIRMED, confirmedAt: new Date(), holdExpiresAt: null });
   return { errCode: 0, errMessage: "Update the appointment succeed" };
 };
 
-/** Quét các booking S1 quá hạn giữ chỗ -> S4 và nhả slot. Trả về số booking đã nhả. */
+/** Quét các lịch hẹn HELD quá hạn giữ chỗ -> EXPIRED và nhả slot. Trả về số booking đã nhả. */
 const releaseExpiredHolds = async () => {
   const expired = await db.Booking.findAll({
-    where: { statusId: "S1", holdExpiresAt: { [Op.lt]: new Date() } },
+    where: { status: STATUS.HELD, holdExpiresAt: { [Op.lt]: new Date() } },
     attributes: ["id"],
     raw: true,
   });

@@ -76,7 +76,6 @@ let getPatientAppointments = async (patientId) => {
       where: { patientId },
       include: [
         { model: db.AllCode, as: "timeTypeDataPatient", attributes: ["valueEn", "valueVi"] },
-        { model: db.AllCode, as: "statusDataPatient", attributes: ["valueEn", "valueVi"] },
         {
           model: db.User,
           as: "doctorData",
