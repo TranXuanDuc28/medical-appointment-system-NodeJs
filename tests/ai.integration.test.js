@@ -80,14 +80,18 @@ const setup = async () => {
   const { DEFAULT_ROLE_PERMISSIONS } = require("../src/config/permissions");
   const { todayDate, dateToMs } = require("../src/utils/dateKey");
 
-  const profiles = await db.DoctorProfile.findAll({ attributes: ["doctorId", "clinicId", "specialtyId"], raw: true, limit: 2, order: [["doctorId", "ASC"]] });
-  assert.ok(profiles.length >= 2);
+  // Bác sĩ RIÊNG của bài test (không đụng bác sĩ/lịch/phòng của dữ liệu demo); hồ sơ chuyên môn sao từ một bác sĩ có sẵn
+  const base = await db.DoctorProfile.findOne({ attributes: ["clinicId", "specialtyId", "priceId", "provinceId", "paymentId"], raw: true, order: [["doctorId", "ASC"]] });
+  assert.ok(base);
   const created = { rooms: [], schedules: [], users: [] };
   const doctors = [];
-  for (const [i, p] of profiles.entries()) {
-    const room = await db.Room.create({ clinicId: p.clinicId, specialtyId: p.specialtyId, code: `AI${i}${Date.now() % 100000}`, name: `Phòng AI ${i}`, isActive: true });
+  for (let i = 0; i < 2; i++) {
+    const user = await db.User.create({ email: `aitest-doc${i}-${Date.now()}@example.com`, firstName: "BS", lastName: `AI${i}`, roleId: "R2", isActive: true, tokenVersion: 0 });
+    created.users.push(user.id);
+    await db.DoctorProfile.create({ doctorId: user.id, clinicId: base.clinicId, specialtyId: base.specialtyId, priceId: base.priceId, provinceId: base.provinceId, paymentId: base.paymentId });
+    const room = await db.Room.create({ clinicId: base.clinicId, specialtyId: base.specialtyId, code: `AI${i}${Date.now() % 100000}`, name: `Phòng AI ${i}`, isActive: true });
     created.rooms.push(room.id);
-    doctors.push({ id: Number(p.doctorId), specialtyId: Number(p.specialtyId), room, actor: { id: Number(p.doctorId), permissions: new Set(DEFAULT_ROLE_PERMISSIONS.R2) } });
+    doctors.push({ id: Number(user.id), specialtyId: Number(base.specialtyId), room, actor: { id: Number(user.id), permissions: new Set(DEFAULT_ROLE_PERMISSIONS.R2) } });
   }
   const staffUser = await db.User.create({ email: `aitest-staff-${Date.now()}@example.com`, firstName: "A", lastName: "Staff", roleId: "R5", isActive: true, tokenVersion: 0 });
   created.users.push(staffUser.id);
@@ -95,8 +99,8 @@ const setup = async () => {
   const today = todayDate();
   for (const d of doctors) {
     for (const tc of ["T1", "T2", "T3"]) {
-      const [row, made] = await db.Schedule.findOrCreate({ where: { doctorId: d.id, workDate: today, timeType: tc }, defaults: { maxNumber: 5, currentNumber: 0, status: "available" }, raw: false });
-      if (made) created.schedules.push(row.id);
+      const row = await db.Schedule.create({ doctorId: d.id, workDate: today, timeType: tc, maxNumber: 5, currentNumber: 0, status: "available", roomId: d.room.id });
+      created.schedules.push(row.id);
     }
   }
   return { db, queue, bookingService, triageService, queueAi, aiPredictions, AiClient, setClient, doctors, receptionist, created, today, dateToMs, DEFAULT_ROLE_PERMISSIONS };

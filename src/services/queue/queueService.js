@@ -760,6 +760,28 @@ const getDoctorBoard = async ({ doctorId, date, actor }) => {
   };
 };
 
+/**
+ * Danh sách phân loại cho người có quyền nâng khẩn cấp (điều dưỡng/bác sĩ): mọi vé ĐANG CHỜ hôm nay, nhóm theo phòng,
+ * mỗi phòng đã sắp theo thứ tự gọi (khẩn cấp trước). Có tên bệnh nhân vì người phân loại phải nhận diện đúng người
+ * (khác màn hình TV). Chỉ đọc; việc nâng ưu tiên vẫn đi qua emergency() để có lý do + nhật ký.
+ */
+const getTriageList = async ({ actor }) => {
+  if (!has(actor, P.EMERGENCY)) throw forbid();
+  const ticketDate = todayDate();
+  const rows = await loadPlain({ ticketDate, status: STATUS.WAITING });
+  const etaByDoctor = new Map();
+  for (const doctorId of new Set(rows.map((t) => String(t.doctorId)))) etaByDoctor.set(doctorId, await etaForDoctor(Number(doctorId), ticketDate));
+  const byRoom = new Map();
+  for (const t of rows.sort(compareTickets)) {
+    const key = String(t.roomId);
+    if (!byRoom.has(key)) byRoom.set(key, { room: t.room ? { id: Number(t.room.id), code: t.room.code, name: t.room.name, floor: t.room.floor } : { id: Number(t.roomId) }, tickets: [] });
+    const etas = etaByDoctor.get(String(t.doctorId));
+    byRoom.get(key).tickets.push(publicTicket(t, etas && etas.get(Number(t.id))));
+  }
+  const rooms = [...byRoom.values()].sort((a, b) => String(a.room.code || "").localeCompare(String(b.room.code || "")));
+  return { ticketDate, rooms, total: rows.length, generatedAt: new Date() };
+};
+
 /** Vé hôm nay của bệnh nhân (kèm vị trí và ETA). */
 const getMyTickets = async ({ userId }) => {
   const ticketDate = todayDate();
@@ -855,7 +877,7 @@ const assignRoom = async ({ doctorId, date, roomId }, actor) => {
 
 module.exports = {
   checkIn, createWalkIn, suggestWalkInDoctors, callTicket, callNext, startTicket, finishTicket, markNoShow, autoNoShow, transferTicket, postpone, emergency, cancel,
-  getTicket, getDoctorBoard, getMyTickets, getRoomDisplay, getRoomSnapshot, getActiveTicketsForPush,
+  getTicket, getDoctorBoard, getTriageList, getMyTickets, getRoomDisplay, getRoomSnapshot, getActiveTicketsForPush,
   listRooms, createRoom, updateRoom, assignRoom,
   // dùng cho test
   etaDetail, loadWalkInCandidates,
