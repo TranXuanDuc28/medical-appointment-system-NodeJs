@@ -60,6 +60,8 @@ Thiếu biến bắt buộc thì server **từ chối khởi động** (xem `src
 | `npm run build` / `npm start` | Biên dịch vào `build/` / chạy bản đã biên dịch |
 | `npm test` | Test không cần DB (phân quyền, luật hàng đợi, client AI...) |
 | `RUN_DB_TESTS=1 npm test` | Thêm test trên **MySQL thật**: đặt lịch đồng thời, lõi hàng đợi, RBAC, tích hợp AI, cân bằng tải, nhắc hẹn, thông báo. Chạy tuần tự; tạo dữ liệu tạm rồi tự dọn |
+
+> Chạy test có DB trên MySQL của Docker compose (cổng 3307): đặt `DB_HOST=127.0.0.1 DB_PORT=3307 DB_USERNAME=clinic DB_PASSWORD=demo_clinic_pw DB_DATABASE_NAME=clinic_queue DB_DIALECT=mysql` cùng `RUN_DB_TESTS=1`. Test dùng bác sĩ/phòng/lịch riêng (email `qtest-*`, `aitest-*`) nên không đụng dữ liệu demo; chạy lặp lại được. Vẫn nên dọn hàng đợi hôm nay trước (các test cân bằng tải/heatmap đếm theo bác sĩ demo).
 | `npm run db:migrate` / `db:migrate:undo` / `db:seed` / `db:reset` | Quản lý schema (`db:reset` **xoá và dựng lại DB**) |
 | `npm run db:import-v1` | Chuyển dữ liệu từ DB v1 cũ sang v2 |
 | `npm run smoke:queue` · `smoke:ai` · `smoke:e2e` | Chạy thử đầu-cuối trên server đang chạy (hàng đợi / AI thật / luồng chính) |
