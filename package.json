@@ -62,7 +62,8 @@
     "smoke:ai": "node scripts/e2e-ai.js",
     "load:queue": "node scripts/load-queue.js",
     "seed:demo": "node scripts/seed-demo.js",
-    "demo:reset": "node scripts/demo-reset.js"
+    "demo:reset": "node scripts/demo-reset.js",
+    "db:backup": "node scripts/db-backup.js"
   },
   "keywords": [
     "fullstack",

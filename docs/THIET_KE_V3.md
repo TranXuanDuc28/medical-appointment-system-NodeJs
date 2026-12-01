@@ -1,6 +1,6 @@
 # Thiết kế lại v3: lấy "lượt khám" làm trung tâm cho một phòng khám đa khoa
 
-> Trạng thái: **ĐỀ XUẤT, chờ duyệt** (chưa có dòng code nào được sửa). Tác giả: nhóm backend. Ngày: 01/12/2026.
+> Trạng thái: **ĐÃ CHỐT 01/12/2026 (bốn quyết định ở mục 6) — đang thực hiện, pha 0 xong.** Tác giả: nhóm backend.
 > Mục tiêu: hệ thống khớp quy trình khám thực tế của một **phòng khám đa khoa** (một cơ sở), không còn các điểm vá do mô hình dữ liệu.
 
 ## 1. Nguyên tắc
@@ -28,6 +28,7 @@
 | L7 | Đơn thuốc nằm trong một cột JSON của `medical_records.description` | baseline schema | không truy vấn/thống kê được, không tính tiền thuốc từ dữ liệu |
 | L8 | Lớp chuyển đổi hình dạng dữ liệu cho API cũ (`legacyShapes`, `legacyDoctor`, `legacyMisc`) | ~336 dòng | giao diện còn phụ thuộc cấu trúc cũ |
 | L9 | Mô hình đa cơ sở nửa vời: `clinic_id` có ở phòng và hồ sơ bác sĩ nhưng nhân viên/TV không gắn cơ sở, đăng ký vãng lai không bắt buộc cơ sở | `loadWalkInCandidates({ clinicId })` tuỳ chọn | có thể xếp bệnh nhân sang bác sĩ cơ sở khác nếu có hơn một cơ sở |
+| L10 | **Bệnh án chỉ được ghi bởi job gửi email nền** (`prepareRemedyDataAndSaveHistory` trong hàng đợi BullMQ, sau khi dựng PDF và gọi PayOS), không nằm trong giao dịch đổi trạng thái S2→S3 | `src/utils/queue.js`; `sendRemedyService` chỉ đổi trạng thái + tạo hoá đơn tạm rồi "đẩy việc" | job lỗi/Redis tắt thì lịch ở S3 **không có bệnh án** (dữ liệu mẫu có đúng ca này) — hai thứ phải cùng thành công hoặc cùng thất bại |
 
 ## 3. Mô hình đích
 
@@ -137,7 +138,7 @@ Mỗi pha = **một PR backend + một PR frontend**, có: migration (có `down`
 | 0 | Gắn thẻ `v1-demo` ở cả hai repo; chụp dữ liệu demo; thêm test đặc tả (characterization) cho các đường chưa có test (đặt lịch qua HTTP, thu ngân luồng cũ) | – | 1 ngày | luồng đặt lịch/thanh toán cũ ít test |
 | 1 | `patients` + `account_patients` (tách `patient_profiles`), vãng lai tạo bệnh nhân; màn hình lễ tân tìm/chọn bệnh nhân | 0 | 2 ngày | trùng bệnh nhân; bệnh nhân đặt hộ |
 | 2 | `time_slots` + `appointment_slots`, bỏ cột đếm, kiểm chỗ trống trong giao dịch | 0 | 1,5 ngày | đua nhau đặt cùng slot (đã có test đồng thời) |
-| 3 | `appointments` (mã trạng thái chữ thay S1–S6) | 2 | 1,5 ngày | email xác nhận, giữ chỗ, nhắc hẹn dùng mã cũ |
+| 3 | `appointments` (mã trạng thái chữ thay S1–S6) | 0 (tạm giữ khoá slot cũ) | 1,5 ngày | email xác nhận, giữ chỗ, nhắc hẹn dùng mã cũ |
 | 4 | `visits` + `visit_calls` + `queue_counters` + `priority_reasons` (đổi tên `queue_tickets`) | 1, 3 | 3 ngày | **lõi hàng đợi**, socket, ETA, AI, TV, 5 màn hình |
 | 5 | `encounters` + `prescription_items` + `invoices`/`invoice_items`/`payments`; tự tạo hoá đơn khi hoàn thành; thu ngân hợp nhất (một màn hình cho cả hai nguồn) | 4 | 3 ngày | PayOS/webhook, PDF đơn thuốc, email |
 | 6 | `facility` + `app_settings`; bỏ `clinic_id`; xoá `legacy*`; dọn API | 1–5 | 1,5 ngày | trang giới thiệu/đặt lịch cũ của bệnh nhân |
@@ -152,9 +153,22 @@ Mỗi pha = **một PR backend + một PR frontend**, có: migration (có `down`
 - Pha nào đã merge phải để hệ thống ở **trạng thái chạy được và demo được**; không có pha "dở dang" trên `main`.
 - Thứ tự ưu tiên nếu thiếu thời gian: **pha 1 (bệnh nhân) → pha 4+5 (lượt khám + hoá đơn)** là phần hiệu quả nhất; pha 2, 3, 6 có thể hoãn mà không mâu thuẫn mô hình đích.
 
-## 6. Cần bạn chốt trước khi viết code
+## 6. Quyết định đã chốt (01/12/2026)
 
-1. **Duyệt mô hình đích** ở mục 3 (đặc biệt: `visits` thay `queue_tickets`; hoá đơn tự tạo khi hoàn thành; bỏ đa cơ sở).
-2. **Phạm vi:** chỉ phần lõi (khám, hàng đợi, thanh toán) hay cả luồng bệnh nhân tự đặt lịch/xem lịch sử? (Đề xuất: cả hai, vì `appointments` là một phần của lõi.)
-3. **Cổng 10/12** và phương án dự phòng `v1-demo` như mục 5.
-4. Có cho phép **đổi tên bảng/cột** (breaking) cho các màn hình bệnh nhân cũ và sửa các trang đó, hay chỉ giữ API cũ qua lớp tương thích? (Đề xuất: sửa giao diện, bỏ lớp tương thích ở pha 6.)
+Chủ dự án uỷ quyền chọn phương án tốt nhất cho hệ thống; các quyết định dưới đây được thực hiện:
+
+1. **Mô hình đích ở mục 3 được duyệt nguyên văn:** `visits` thay `queue_tickets`; hoá đơn tự tạo khi hoàn thành lượt khám; bỏ đa cơ sở (một "phòng khám đa khoa").
+2. **Phạm vi: cả lõi lẫn luồng bệnh nhân** — khám, hàng đợi, thanh toán **và** đặt lịch/xem lịch sử (vì `appointments` là một phần của lõi).
+3. **Cổng quyết định 10/12/2026** và phương án dự phòng: thẻ `v1-demo` đã được đẩy ở cả hai repo (backend `0d03c9d`, frontend `332d7fb`). Nếu sau 10/12 các pha 1–5 chưa xanh toàn bộ → dừng, bảo vệ bằng `v1-demo`.
+4. **Được đổi tên bảng/cột (breaking) và sửa các trang bệnh nhân cũ**; lớp tương thích `legacy*` bị bỏ ở pha 6 (trong lúc làm, từng pha giữ cho giao diện chạy được).
+
+Thứ tự thực hiện: **0 → 1 → 3 → 4 → 5 → 2 → 6 → 7**. Pha 3 (lịch hẹn) làm *trước* pha 2 (slot) để pha 4 (lượt khám, giá trị lớn nhất) có sẵn `appointments` làm khoá ngoại; trong lúc đó `appointments` tạm giữ khoá slot cũ (`doctor_id, work_date, time_code`) và pha 2 đổi sang `slot_id`. Pha 2 và 6 là phần có thể hoãn khi thiếu thời gian mà không mâu thuẫn mô hình đích.
+
+## 7. Nhật ký thực hiện
+
+### Pha 0 — lưới an toàn (XONG 01/12)
+- Thẻ `v1-demo` ở backend và frontend (đã đẩy).
+- `scripts/db-backup.js`: sao lưu/khôi phục CSDL Docker (`npm run db:backup`); đã thử khôi phục sang CSDL thử, số dòng khớp. Mặc định lưu ngoài repo (`../backups`); từ chối ghi đè CSDL đang dùng nếu thiếu `--yes`.
+- `scripts/verify-data.js`: chụp/so **chỉ số nghiệp vụ** (không theo tên bảng) trước/sau mỗi pha; có bất biến phải bằng 0 (vượt chỗ, trùng số thứ tự).
+- `scripts/legacy-fixture.js`: dữ liệu mẫu *đủ mọi trường hợp* (13 lịch hẹn, 16 vé, 5 bệnh án, 9 hoá đơn…), gồm các ca biên của luồng cũ: S3 không có bệnh án (L10), S3 không có cả hoá đơn, S5 không bệnh án, đơn thuốc thiếu mã thuốc, tài khoản không có hồ sơ bệnh nhân, giữ chỗ quá hạn, người vãng lai trùng tên/SĐT, vãng lai đã/chưa thu. Chỉ chạy trên CSDL có tên kết thúc `_fixture`.
+- `tests/legacy.flow.test.js`: 4 test đặc tả hành vi luồng cũ (S3→S6, thu ngân S6→S5 giữ nguyên tiền khám/thuốc, ai thấy gì ở màn bác sĩ/thu ngân kể cả hình dạng `totalPrice` chuỗi, danh sách lịch của bệnh nhân). Các pha sau phải tái hiện đúng kết quả này (hoặc đổi có chủ đích và ghi ở đây).
