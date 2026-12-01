@@ -60,6 +60,7 @@ Thiếu biến bắt buộc thì server **từ chối khởi động** (xem `src
 | `npm run build` / `npm start` | Biên dịch vào `build/` / chạy bản đã biên dịch |
 | `npm test` | Test không cần DB (phân quyền, luật hàng đợi, client AI...) |
 | `RUN_DB_TESTS=1 npm test` | Thêm test trên **MySQL thật**: đặt lịch đồng thời, lõi hàng đợi, RBAC, tích hợp AI, cân bằng tải, nhắc hẹn, thông báo. Chạy tuần tự; tạo dữ liệu tạm rồi tự dọn |
+| `npm run demo:reset -- --yes` | **Đặt lại dữ liệu demo về trạng thái sạch** (không có `--yes` chỉ in kế hoạch): xoá vé hàng đợi và hoá đơn vãng lai của hôm nay, xoá lịch hẹn hôm nay của `benhnhan1/2@demo.local` rồi tạo lại đúng khung giờ của ca hiện tại, dọn dữ liệu rác do test (`qtest-*`, `aitest-*`, phòng `QT*`/`AI*`/`QS*`/`QB*`). Không đụng tài khoản, bác sĩ, lịch hẹn của người khác và các ngày khác. Trong Docker: `docker compose exec api node scripts/demo-reset.js --yes`. Dùng trước buổi trình diễn và trước khi chạy E2E |
 
 > Chạy test có DB trên MySQL của Docker compose (cổng 3307): đặt `DB_HOST=127.0.0.1 DB_PORT=3307 DB_USERNAME=clinic DB_PASSWORD=demo_clinic_pw DB_DATABASE_NAME=clinic_queue DB_DIALECT=mysql` cùng `RUN_DB_TESTS=1`. Test dùng bác sĩ/phòng/lịch riêng (email `qtest-*`, `aitest-*`) nên không đụng dữ liệu demo; chạy lặp lại được. Vẫn nên dọn hàng đợi hôm nay trước (các test cân bằng tải/heatmap đếm theo bác sĩ demo).
 | `npm run db:migrate` / `db:migrate:undo` / `db:seed` / `db:reset` | Quản lý schema (`db:reset` **xoá và dựng lại DB**) |
