@@ -419,3 +419,42 @@ test("danh sách phân loại (điều dưỡng): vé đang chờ nhóm theo ph�
     await cleanup(ctx);
   }
 });
+
+test("check-in bằng mã vé (code) như bằng bookingId: nhân viên tra mọi lịch, bệnh nhân chỉ lịch của mình, mã sai bị từ chối", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db } = ctx;
+  const [d1] = doctors;
+  try {
+    const mine = await makeConfirmedBooking(ctx, d1, "T1", "codeown");
+    const other = await makeConfirmedBooking(ctx, d1, "T2", "codeoth");
+    const codeOf = async (b) => (await db.Booking.findOne({ where: { id: b.bookingId }, attributes: ["code"], raw: true })).code;
+    const myCode = await codeOf(mine);
+    const otherCode = await codeOf(other);
+    assert.match(myCode, /^[A-Z0-9]{8}$/, "mã vé 8 ký tự");
+
+    // Bệnh nhân tự check-in bằng mã của chính mình (không phân biệt hoa/thường, có khoảng trắng thừa)
+    const t1 = await queue.checkIn({ code: ` ${myCode.toLowerCase()} `, actor: mine.patient });
+    assert.equal(t1.status, "WAITING");
+    assert.equal(t1.booking.id, Number(mine.bookingId));
+    // Idempotent: cùng một vé dù tra bằng id hay bằng mã
+    const again = await queue.checkIn({ bookingId: mine.bookingId, actor: mine.patient });
+    assert.equal(again.id, t1.id);
+    assert.equal(await db.QueueTicket.count({ where: { bookingId: mine.bookingId } }), 1);
+
+    // Bệnh nhân KHÔNG check-in hộ bằng mã của người khác: giống như mã không tồn tại (không dò được mã)
+    await expectErr(queue.checkIn({ code: otherCode, actor: mine.patient }), "NOT_FOUND");
+    await expectErr(queue.checkIn({ code: "ZZZZZZZZ", actor: mine.patient }), "NOT_FOUND");
+    assert.equal(await db.QueueTicket.count({ where: { bookingId: other.bookingId } }), 0, "không tạo vé cho lịch của người khác");
+
+    // Lễ tân (queue:checkin) tra được mọi lịch hẹn bằng mã
+    const t2 = await queue.checkIn({ code: otherCode, actor: receptionist });
+    assert.equal(t2.booking.id, Number(other.bookingId));
+
+    // Thiếu / sai định dạng
+    await expectErr(queue.checkIn({ actor: receptionist }), "BAD_REQUEST");
+    await expectErr(queue.checkIn({ code: "ab", actor: receptionist }), "BAD_REQUEST");
+    await expectErr(queue.checkIn({ code: "ABC-12345", actor: receptionist }), "BAD_REQUEST");
+  } finally {
+    await cleanup(ctx);
+  }
+});

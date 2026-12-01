@@ -20,7 +20,10 @@ const handle = (fn) => async (req, res) => {
 const idOf = (req) => Number(req.params.id);
 const actorOf = (req) => req.user;
 
-const checkIn = handle(async (req) => queue.checkIn({ bookingId: Number((req.body || {}).bookingId), actor: actorOf(req) }));
+const checkIn = handle(async (req) => {
+  const b = req.body || {};
+  return queue.checkIn({ bookingId: b.bookingId ? Number(b.bookingId) : null, code: b.code, actor: actorOf(req) });
+});
 const walkIn = handle(async (req) => {
   const b = req.body || {};
   const ticket = await queue.createWalkIn({ doctorId: b.doctorId ? Number(b.doctorId) : null, specialtyId: b.specialtyId ? Number(b.specialtyId) : null, clinicId: b.clinicId ? Number(b.clinicId) : null, name: b.fullName || b.name, phone: b.phone, priority: b.priority, actor: actorOf(req) });

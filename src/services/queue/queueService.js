@@ -236,10 +236,23 @@ const runOnce = async (fn, { event }) => {
 
 /* ------------------------------ ghi: bệnh nhân vào hàng ------------------------------ */
 
-/** Check-in bằng mã lịch hẹn (quét QR hoặc bệnh nhân tự bấm). Idempotent: check-in lần 2 trả lại vé đang có. */
-const checkIn = async ({ bookingId, actor }) =>
+/**
+ * Check-in bằng mã lịch hẹn: `bookingId` (QR `MAS:CHECKIN:<id>`) HOẶC `code` (mã in trên vé/email, ví dụ "A3F09C12").
+ * Idempotent: check-in lần 2 trả lại vé đang có.
+ * Tra theo `code`: nhân viên (queue:checkin) tra mọi lịch hẹn; bệnh nhân chỉ tra trong lịch hẹn CỦA MÌNH
+ * (mã không phải của mình trả NOT_FOUND giống mã không tồn tại, để không dò được mã của người khác).
+ */
+const checkIn = async ({ bookingId, code, actor }) =>
   run(async (t) => {
-    const booking = await lockRow(db.Booking, { id: bookingId }, t);
+    const hasId = Number.isFinite(Number(bookingId)) && Number(bookingId) > 0;
+    let where;
+    if (hasId) where = { id: Number(bookingId) };
+    else {
+      const c = String(code || "").trim().toUpperCase();
+      if (!/^[A-Z0-9]{4,16}$/.test(c)) throw new QueueError("BAD_REQUEST", "Cần mã lịch hẹn (bookingId) hoặc mã vé hợp lệ (4–16 ký tự chữ/số)", 400);
+      where = { code: c, ...(has(actor, P.CHECKIN) ? {} : { patientId: actor.id }) };
+    }
+    const booking = await lockRow(db.Booking, where, t);
     if (!booking) throw notFound("Không tìm thấy lịch hẹn");
     const profile = booking.patientProfileId
       ? await db.PatientProfile.findOne({ where: { id: booking.patientProfileId }, attributes: ["dateOfBirth"], raw: true, transaction: t })
