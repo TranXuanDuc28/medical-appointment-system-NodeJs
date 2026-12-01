@@ -7,6 +7,8 @@ const test = require("node:test");
 const { after } = test;
 const assert = require("node:assert/strict");
 
+// Các test dùng khung giờ cố định T1..T6 của hôm nay nên mở cửa sổ tự check-in cả ngày (quy tắc cửa sổ được test riêng ở queue.rules.test.js)
+process.env.SELF_CHECKIN_EARLY_MIN = process.env.SELF_CHECKIN_EARLY_MIN || "1440";
 const enabled = process.env.RUN_DB_TESTS === "1";
 const opt = { skip: !enabled };
 
@@ -232,7 +234,8 @@ test("khẩn cấp chen lên đầu (bắt buộc lý do + quyền); xin dời l
     assert.deepEqual(await order(), w.map((t) => t.id));
 
     // Khẩn cấp
-    await expectErr(queue.emergency({ ticketId: w[4].id, reason: "", actor: receptionist }), "BAD_REQUEST");
+    await expectErr(queue.emergency({ ticketId: w[4].id, reason: "đau ngực cấp", actor: receptionist }), "FORBIDDEN"); // lễ tân không phân loại khẩn cấp
+    await expectErr(queue.emergency({ ticketId: w[4].id, reason: "", actor: nurse }), "BAD_REQUEST");
     await expectErr(queue.emergency({ ticketId: w[4].id, reason: "đau ngực cấp", actor: { id: 1, permissions: new Set() } }), "FORBIDDEN");
     const em = await queue.emergency({ ticketId: w[4].id, reason: "đau ngực cấp", actor: nurse });
     assert.equal(em.priority, "EMERGENCY");

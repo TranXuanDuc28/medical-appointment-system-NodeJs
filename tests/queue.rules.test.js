@@ -109,3 +109,24 @@ test("ETA: bộ dự đoán ML (nếu có) được ưu tiên, lỗi thì quay v
   assert.equal(eta.get(2).waitMinutes, 10, "AI lỗi -> dùng trung bình lịch sử");
   setDurationPredictor(null);
 });
+
+test("tự check-in: chỉ được từ SELF_CHECKIN_EARLY_MIN phút trước giờ hẹn, không giới hạn muộn", () => {
+  const slot = at("10:00");
+  assert.equal(R.CONFIG.SELF_CHECKIN_EARLY_MIN, 60, "mặc định 60 phút");
+  assert.equal(R.selfCheckInOpensAt(slot).getTime(), at("09:00").getTime());
+  assert.equal(R.canSelfCheckInNow(slot, at("07:00")), false, "ở nhà từ sáng sớm: chưa được");
+  assert.equal(R.canSelfCheckInNow(slot, at("08:59")), false, "sát mốc nhưng chưa tới");
+  assert.equal(R.canSelfCheckInNow(slot, at("09:00")), true, "đúng mốc mở");
+  assert.equal(R.canSelfCheckInNow(slot, at("09:45")), true);
+  assert.equal(R.canSelfCheckInNow(slot, at("10:30")), true, "đến trễ vẫn được (xử lý bằng GRACE_MIN)");
+  assert.equal(R.canSelfCheckInNow(slot, at("08:00"), 180), true, "cấu hình 180 phút");
+  assert.equal(R.canSelfCheckInNow(null, at("07:00")), true, "không rõ giờ hẹn thì không chặn");
+});
+
+test("vai trò: lễ tân không có quyền khẩn cấp; bác sĩ và điều dưỡng có", () => {
+  const { DEFAULT_ROLE_PERMISSIONS: D } = require("../src/config/permissions");
+  assert.equal(D.R5.includes("queue:emergency"), false);
+  assert.equal(D.R2.includes("queue:emergency"), true);
+  assert.equal(D.R6.includes("queue:emergency"), true);
+  assert.equal(D.R5.includes("queue:checkin"), true, "lễ tân vẫn check-in được tại quầy");
+});
