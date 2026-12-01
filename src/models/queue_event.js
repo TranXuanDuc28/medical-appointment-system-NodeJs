@@ -4,7 +4,7 @@ module.exports = (sequelize, DataTypes) => {
   const QueueEvent = sequelize.define(
     "QueueEvent",
     {
-      ticketId: DataTypes.BIGINT.UNSIGNED,
+      ticketId: { type: DataTypes.BIGINT.UNSIGNED, field: "visit_id" },
       eventType: DataTypes.STRING(32),
       actorUserId: DataTypes.BIGINT.UNSIGNED,
       payload: DataTypes.JSON,
@@ -12,7 +12,7 @@ module.exports = (sequelize, DataTypes) => {
     { tableName: "queue_events", updatedAt: false }
   );
   QueueEvent.associate = (models) => {
-    QueueEvent.belongsTo(models.QueueTicket, { foreignKey: "ticketId", as: "ticket" });
+    QueueEvent.belongsTo(models.Visit, { foreignKey: "ticketId", as: "ticket" });
     QueueEvent.belongsTo(models.User, { foreignKey: "actorUserId", as: "actor" });
   };
   return QueueEvent;

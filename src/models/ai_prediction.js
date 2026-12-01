@@ -4,7 +4,7 @@ module.exports = (sequelize, DataTypes) => {
   const AiPrediction = sequelize.define(
     "AiPrediction",
     {
-      ticketId: DataTypes.BIGINT.UNSIGNED,
+      ticketId: { type: DataTypes.BIGINT.UNSIGNED, field: "visit_id" },
       modelVersionId: DataTypes.BIGINT.UNSIGNED,
       predictedDurationMin: DataTypes.DECIMAL(6, 2),
       predictedWaitMin: DataTypes.DECIMAL(6, 2),
@@ -15,7 +15,7 @@ module.exports = (sequelize, DataTypes) => {
     { tableName: "ai_predictions", updatedAt: false }
   );
   AiPrediction.associate = (models) => {
-    AiPrediction.belongsTo(models.QueueTicket, { foreignKey: "ticketId", as: "ticket" });
+    AiPrediction.belongsTo(models.Visit, { foreignKey: "ticketId", as: "ticket" });
     AiPrediction.belongsTo(models.MlModelVersion, { foreignKey: "modelVersionId", as: "modelVersion" });
   };
   return AiPrediction;

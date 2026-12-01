@@ -69,7 +69,7 @@ test("tự check-in quá sớm bị chặn (TOO_EARLY), trong cửa sổ thì đ
       assert.match(e.message, /\d{2}:\d{2}/, "thông báo nêu giờ được phép check-in");
       return true;
     });
-    assert.equal(await db.QueueTicket.count({ where: { bookingId: home.bookingId } }), 0, "bị chặn thì không được tạo vé");
+    assert.equal(await db.Visit.count({ where: { bookingId: home.bookingId } }), 0, "bị chặn thì không được tạo vé");
     // Cùng lúc đó lễ tân check-in tại quầy: không giới hạn
     const viaStaff = await queue.checkIn({ bookingId: counter.bookingId, actor: receptionist });
     assert.equal(viaStaff.status, "WAITING");
@@ -87,9 +87,9 @@ test("tự check-in quá sớm bị chặn (TOO_EARLY), trong cửa sổ thì đ
   } finally {
     const uids = created.users;
     const bookings = uids.length ? await db.Appointment.findAll({ where: { bookedByUserId: uids }, attributes: ["id"], raw: true }) : [];
-    const tickets = await db.QueueTicket.findAll({ where: { roomId: created.rooms }, attributes: ["id"], raw: true });
+    const tickets = await db.Visit.findAll({ where: { roomId: created.rooms }, attributes: ["id"], raw: true });
     if (tickets.length) await db.QueueEvent.destroy({ where: { ticketId: tickets.map((x) => x.id) } });
-    await db.QueueTicket.destroy({ where: { roomId: created.rooms } });
+    await db.Visit.destroy({ where: { roomId: created.rooms } });
     if (bookings.length) await db.Appointment.destroy({ where: { id: bookings.map((b) => b.id) } });
     if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
     await db.Room.destroy({ where: { id: created.rooms } });

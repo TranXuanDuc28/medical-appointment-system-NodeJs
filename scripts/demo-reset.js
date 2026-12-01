@@ -40,10 +40,10 @@ const del = async (sql, t) => {
     // Bọc trong bảng dẫn xuất: MySQL không cho DELETE ... WHERE id IN (SELECT ... FROM cùng bảng) (lỗi 1093)
     const debrisUsers = "SELECT id FROM (SELECT id FROM users WHERE email LIKE 'qtest-%' OR email LIKE 'aitest-%') du";
     const debrisRooms = "SELECT id FROM (SELECT id FROM rooms WHERE code LIKE 'QT%' OR code LIKE 'AI%' OR code LIKE 'QS%' OR code LIKE 'QB%') dr";
-    const todayTickets = `SELECT id FROM queue_tickets WHERE ticket_date = '${today}'`;
+    const todayTickets = `SELECT id FROM visits WHERE visit_date = '${today}'`;
 
     const plan = {
-      "vé hàng đợi hôm nay": await count(`SELECT COUNT(*) n FROM queue_tickets WHERE ticket_date = '${today}'`),
+      "vé hàng đợi hôm nay": await count(`SELECT COUNT(*) n FROM visits WHERE visit_date = '${today}'`),
       "hoá đơn vãng lai hôm nay": await count(`SELECT COUNT(*) n FROM payments WHERE queue_ticket_id IN (${todayTickets})`),
       "lịch hẹn demo hôm nay": await count(`SELECT COUNT(*) n FROM appointments WHERE booked_by_user_id IN (${demoIds}) AND work_date = '${today}'`),
       "người dùng rác của test": await count(`SELECT COUNT(*) n FROM (${debrisUsers}) x`),
@@ -59,7 +59,7 @@ const del = async (sql, t) => {
     await db.sequelize.transaction(async (t) => {
       // 1. Hàng đợi hôm nay (sự kiện + dự đoán AI xoá theo vé nhờ ON DELETE CASCADE; hoá đơn vãng lai là RESTRICT nên xoá trước)
       await del(`DELETE FROM payments WHERE queue_ticket_id IN (${todayTickets})`, t);
-      await del(`DELETE FROM queue_tickets WHERE ticket_date = '${today}'`, t);
+      await del(`DELETE FROM visits WHERE visit_date = '${today}'`, t);
       await del(`DELETE FROM queue_counters WHERE visit_date = '${today}'`, t); // số thứ tự bắt đầu lại từ 001
 
       // 2. Lịch hẹn demo hôm nay: xoá, rồi tính lại số chỗ đã giữ của các khung giờ bị ảnh hưởng (chỉ HELD/CONFIRMED/FULFILLED giữ chỗ)
@@ -75,17 +75,17 @@ const del = async (sql, t) => {
       }
 
       // 3. Dữ liệu rác của test (vé của phòng test + lịch hẹn của người dùng test đã bị xoá ở bước 1 nếu thuộc hôm nay; xoá nốt phần còn lại)
-      await del(`DELETE FROM payments WHERE queue_ticket_id IN (SELECT id FROM queue_tickets WHERE room_id IN (${debrisRooms}))`, t);
-      await del(`DELETE FROM queue_tickets WHERE room_id IN (${debrisRooms})`, t);
+      await del(`DELETE FROM payments WHERE queue_ticket_id IN (SELECT id FROM visits WHERE room_id IN (${debrisRooms}))`, t);
+      await del(`DELETE FROM visits WHERE room_id IN (${debrisRooms})`, t);
       await del(`DELETE FROM payments WHERE booking_id IN (SELECT id FROM appointments WHERE booked_by_user_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers}))`, t);
-      await del(`DELETE FROM queue_tickets WHERE booking_id IN (SELECT id FROM appointments WHERE booked_by_user_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers}))`, t);
+      await del(`DELETE FROM visits WHERE appointment_id IN (SELECT id FROM appointments WHERE booked_by_user_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers}))`, t);
       await del(`DELETE FROM appointments WHERE booked_by_user_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers})`, t);
       await del(`DELETE FROM schedules WHERE doctor_id IN (${debrisUsers}) OR room_id IN (${debrisRooms})`, t);
       await del(`DELETE FROM rooms WHERE id IN (${debrisRooms})`, t);
       // (liên kết tài khoản–bệnh nhân xoá theo người dùng nhờ ON DELETE CASCADE)
       await del(`DELETE FROM users WHERE id IN (${debrisUsers})`, t); // hồ sơ bác sĩ test xoá theo (ON DELETE CASCADE)
       // Bệnh nhân (kể cả vãng lai) không còn tài khoản/vé/lịch hẹn/bệnh án nào tham chiếu
-      await del(`DELETE p FROM patients p LEFT JOIN account_patients a ON a.patient_id = p.id LEFT JOIN queue_tickets t2 ON t2.patient_profile_id = p.id LEFT JOIN appointments b ON b.patient_id = p.id LEFT JOIN medical_records m ON m.patient_profile_id = p.id WHERE a.id IS NULL AND t2.id IS NULL AND b.id IS NULL AND m.id IS NULL`, t);
+      await del(`DELETE p FROM patients p LEFT JOIN account_patients a ON a.patient_id = p.id LEFT JOIN visits t2 ON t2.patient_id = p.id LEFT JOIN appointments b ON b.patient_id = p.id LEFT JOIN medical_records m ON m.patient_profile_id = p.id WHERE a.id IS NULL AND t2.id IS NULL AND b.id IS NULL AND m.id IS NULL`, t);
       // Chuyên khoa tạm do test cân bằng tải tạo ra: không có bản dịch và không ai tham chiếu
       await del(
         `DELETE FROM specialties WHERE id NOT IN (SELECT specialty_id FROM specialty_translations)

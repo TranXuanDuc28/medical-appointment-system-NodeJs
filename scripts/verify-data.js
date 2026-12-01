@@ -22,6 +22,7 @@ const hasColumn = async (table, col) => (await rows(`SHOW COLUMNS FROM ${table} 
 // Tên bảng/cột của lượt khám đổi ở pha 4b (queue_tickets -> visits); các chỉ số dùng hàm này để đúng ở cả hai schema
 const visitTable = async () => ((await hasTable("visits")) ? "visits" : "queue_tickets");
 const dateCol = async () => ((await hasTable("visits")) ? "visit_date" : "ticket_date");
+const apptCol = async () => ((await hasTable("visits")) ? "appointment_id" : "booking_id");
 const patientCol = async () => ((await hasTable("visits")) ? "patient_id" : "patient_profile_id");
 const apptTable = async () => ((await hasTable("appointments")) ? "appointments" : "bookings");
 
@@ -44,7 +45,7 @@ const METRICS = {
   },
   /** Bất biến từ pha 1: mọi vé vãng lai phải gắn một bệnh nhân (trước pha 1 luôn tính là 0 để không báo giả). */
   walk_in_tickets_without_patient: {
-    v2: async () => ((await hasTable("patients")) ? one("SELECT COUNT(*) FROM queue_tickets WHERE booking_id IS NULL AND patient_profile_id IS NULL") : 0),
+    v2: async () => ((await hasTable("patients")) ? one(`SELECT COUNT(*) FROM ${await visitTable()} WHERE ${await apptCol()} IS NULL AND ${await patientCol()} IS NULL`) : 0),
   },
   /** Người có tài khoản (mọi hồ sơ cũ đều phải còn liên kết). Trước pha 1 = số hồ sơ chưa xoá. */
   patients_with_account: {
@@ -89,14 +90,16 @@ const METRICS = {
 
   // --- lượt khám / hàng đợi
   visits_by_status: {
-    v2: () => kv("SELECT CASE status WHEN 'DONE' THEN 'COMPLETED' ELSE status END k, COUNT(*) n FROM queue_tickets GROUP BY k"),
+    v2: async () => kv(`SELECT CASE status WHEN 'DONE' THEN 'COMPLETED' ELSE status END k, COUNT(*) n FROM ${await visitTable()} GROUP BY k`),
   },
-  visits_by_source: { v2: () => kv("SELECT CASE source WHEN 'BOOKED' THEN 'APPOINTMENT' ELSE source END k, COUNT(*) n FROM queue_tickets GROUP BY k") },
+  visits_by_source: { v2: async () => kv(`SELECT CASE source WHEN 'BOOKED' THEN 'APPOINTMENT' ELSE source END k, COUNT(*) n FROM ${await visitTable()} GROUP BY k`) },
+  /** Mức ưu tiên (ELDERLY của mô hình cũ = PRIORITY của mô hình mới). */
+  visits_by_priority: { v2: async () => kv(`SELECT CASE priority WHEN 'ELDERLY' THEN 'PRIORITY' ELSE priority END k, COUNT(*) n FROM ${await visitTable()} GROUP BY k`) },
   visit_events: { v2: () => one("SELECT COUNT(*) FROM queue_events") },
   ai_predictions: { v2: () => one("SELECT COUNT(*) FROM ai_predictions") },
   /** Số vé không trùng (phòng, ngày, ca, số thứ tự) — bất biến, phải luôn = 0. */
   duplicate_queue_numbers: {
-    v2: () => one("SELECT COUNT(*) FROM (SELECT 1 FROM queue_tickets GROUP BY room_id, ticket_date, shift, seq HAVING COUNT(*) > 1) x"),
+    v2: async () => one(`SELECT COUNT(*) FROM (SELECT 1 FROM ${await visitTable()} GROUP BY room_id, ${await dateCol()}, shift, seq HAVING COUNT(*) > 1) x`),
   },
 
   // --- pha 4a: cấu trúc lượt khám (chỉ có nghĩa SAU migration 4a; trước đó luôn trả 0 để không báo giả)

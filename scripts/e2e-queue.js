@@ -175,7 +175,7 @@ const waitFor = async (events, name, pred = () => true, ms = 4000) => {
     const st = await D.c.post(`/api/queue/tickets/${head.id}/start`);
     check("bắt đầu khám", st.body.data.status === "IN_PROGRESS", st.body);
     const fin = await D.c.post(`/api/queue/tickets/${head.id}/finish`);
-    check("hoàn thành ca", fin.body.data.status === "DONE", fin.body);
+    check("hoàn thành ca", fin.body.data.status === "COMPLETED", fin.body);
     const evCnt = await db.QueueEvent.count({ where: { ticketId: head.id } });
     check("nhật ký sự kiện đầy đủ (≥4 bước)", evCnt >= 4, evCnt);
 
@@ -195,9 +195,9 @@ const waitFor = async (events, name, pred = () => true, ms = 4000) => {
   } finally {
     /* ---------- Dọn dữ liệu tạm ---------- */
     const uids = cleanup.users;
-    const tickets = cleanup.rooms.length ? await db.QueueTicket.findAll({ where: { roomId: cleanup.rooms }, attributes: ["id"], raw: true }) : [];
+    const tickets = cleanup.rooms.length ? await db.Visit.findAll({ where: { roomId: cleanup.rooms }, attributes: ["id"], raw: true }) : [];
     if (tickets.length) await db.QueueEvent.destroy({ where: { ticketId: tickets.map((t) => t.id) } });
-    if (cleanup.rooms.length) await db.QueueTicket.destroy({ where: { roomId: cleanup.rooms } });
+    if (cleanup.rooms.length) await db.Visit.destroy({ where: { roomId: cleanup.rooms } });
     if (uids.length) await db.Appointment.destroy({ where: { bookedByUserId: uids } });
     if (cleanup.schedules.length) await db.Schedule.destroy({ where: { id: cleanup.schedules } });
     if (cleanup.rooms.length) await db.Room.destroy({ where: { id: cleanup.rooms } });

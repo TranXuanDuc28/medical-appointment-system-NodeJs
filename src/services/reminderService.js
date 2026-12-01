@@ -74,8 +74,8 @@ const scanDueReminders = async (now = new Date()) => {
   // Đã check-in vào hàng đợi rồi thì không nhắc nữa
   const ticketed = new Set(
     (
-      await db.QueueTicket.findAll({
-        where: { bookingId: { [Op.in]: bookings.map((b) => b.id) }, status: { [Op.ne]: "BOOKED" } },
+      await db.Visit.findAll({
+        where: { bookingId: { [Op.in]: bookings.map((b) => b.id) } },
         attributes: ["bookingId"],
         raw: true,
       })

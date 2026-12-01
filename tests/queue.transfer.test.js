@@ -55,9 +55,9 @@ const setup = async () => {
 
 const teardown = async (ctx) => {
   const { db, undo } = ctx;
-  const tickets = await db.QueueTicket.findAll({ where: { roomId: undo.rooms }, attributes: ["id"], raw: true });
+  const tickets = await db.Visit.findAll({ where: { roomId: undo.rooms }, attributes: ["id"], raw: true });
   if (tickets.length) await db.QueueEvent.destroy({ where: { ticketId: tickets.map((t) => t.id) } });
-  await db.QueueTicket.destroy({ where: { roomId: undo.rooms } });
+  await db.Visit.destroy({ where: { roomId: undo.rooms } });
   if (undo.created.length) await db.Schedule.destroy({ where: { id: undo.created } });
   await db.Room.destroy({ where: { id: undo.rooms } });
   if (undo.users.length) await db.User.destroy({ where: { id: undo.users }, force: true });
@@ -87,7 +87,7 @@ test("transferTicket: chuyển vé vãng lai sang phòng ít người, giữ lư
     const tickets = [];
     for (let i = 0; i < 4; i++) tickets.push(await queue.createWalkIn({ doctorId: d1.id, name: `Quá tải ${i}`, actor: receptionist }));
     const before = tickets[3]; // người cuối hàng d1
-    const raw0 = await db.QueueTicket.findOne({ where: { id: before.id }, raw: true });
+    const raw0 = await db.Visit.findOne({ where: { id: before.id }, raw: true });
 
     const moved = await queue.transferTicket({ ticketId: before.id, reason: "Phòng 1 quá tải", actor: coord }); // tự chọn
     assert.equal(moved.doctor.id, d2.id);
@@ -95,7 +95,7 @@ test("transferTicket: chuyển vé vãng lai sang phòng ít người, giữ lư
     assert.equal(moved.status, "WAITING");
     assert.notEqual(moved.displayNo, before.displayNo);
 
-    const raw1 = await db.QueueTicket.findOne({ where: { id: before.id }, raw: true });
+    const raw1 = await db.Visit.findOne({ where: { id: before.id }, raw: true });
     assert.equal(new Date(raw1.sortAt).getTime(), new Date(raw0.sortAt).getTime(), "không mất lượt: sortAt giữ nguyên");
     assert.equal(new Date(raw1.checkInAt).getTime(), new Date(raw0.checkInAt).getTime());
     assert.equal(raw1.seq, 1, "số đầu tiên ở phòng đích");
@@ -110,7 +110,7 @@ test("transferTicket: chuyển vé vãng lai sang phòng ít người, giữ lư
 
     // Số thứ tự phòng cũ không bị đụng; vé tiếp theo ở phòng đích nhận số kế tiếp
     const next = await queue.createWalkIn({ doctorId: d2.id, name: "Mới", actor: receptionist });
-    assert.equal((await db.QueueTicket.findOne({ where: { id: next.id }, raw: true })).seq, 2);
+    assert.equal((await db.Visit.findOne({ where: { id: next.id }, raw: true })).seq, 2);
   } finally {
     await teardown(ctx);
   }
@@ -134,7 +134,7 @@ test("transferTicket: chỉ định bác sĩ đích; từ chối đúng các tr�
     // Tự chọn nhưng phòng kia không ít hơn (mỗi phòng 1 người): không chuyển
     await queue.createWalkIn({ doctorId: d2.id, name: "Bệnh nhân B", actor: receptionist });
     await expectErr(queue.transferTicket(noReason({})), "NO_BETTER_ROOM");
-    assert.equal((await db.QueueTicket.findOne({ where: { id: a.id }, raw: true })).doctorId, d1.id);
+    assert.equal((await db.Visit.findOne({ where: { id: a.id }, raw: true })).doctorId, d1.id);
 
     // Chỉ định thủ công thì được dù không ít hơn
     const m = await queue.transferTicket(noReason({ toDoctorId: d2.id }));
@@ -152,18 +152,25 @@ test("transferTicket: vé đã đặt lịch theo bác sĩ KHÔNG được chuy�
   const ctx = await setup();
   const { queue, doctors, db } = ctx;
   const [d1, d2] = doctors;
+  let apId = null;
   try {
     const coord = await mkCoord(ctx);
-    // Vé BOOKED dựng thẳng (không cần lịch hẹn thật vì kiểm tra nguồn vé xảy ra trước khi đụng booking)
+    // Lượt khám đặt lịch dựng thẳng; CSDL bắt buộc có lịch hẹn thật (CHECK nguồn APPOINTMENT ↔ appointment_id)
     const room = d1.room;
-    const t = await db.QueueTicket.create({
+    const today = require("../src/utils/dateKey").todayDate();
+    const ap = await db.Appointment.create({ code: `TR${Date.now() % 1e8}`.slice(0, 16), doctorId: d1.id, workDate: today, timeType: "T1", bookedByUserId: coord.id, status: "CONFIRMED", source: "ONLINE" });
+    apId = ap.id;
+    const t = await db.Visit.create({
+      bookingId: ap.id,
       patientProfileId: (await db.Patient.create({ fullName: "Đã hẹn" })).id,
       roomId: room.id, doctorId: d1.id, ticketDate: require("../src/utils/dateKey").todayDate(), shift: "MORNING", seq: 99, displayNo: "QB-099",
-      source: "BOOKED", walkInName: "Đã hẹn", priority: "NORMAL", status: "WAITING", checkInAt: new Date(), callCount: 0, postponedCount: 0, sortAt: new Date(),
+      source: "APPOINTMENT", priority: "NORMAL", status: "WAITING", checkInAt: new Date(), callCount: 0, postponedCount: 0, sortAt: new Date(),
     });
     await expectErr(queue.transferTicket({ ticketId: t.id, toDoctorId: d2.id, reason: "thử chuyển", actor: coord }), "NOT_ALLOWED");
-    assert.equal((await db.QueueTicket.findOne({ where: { id: t.id }, raw: true })).doctorId, d1.id);
+    assert.equal((await db.Visit.findOne({ where: { id: t.id }, raw: true })).doctorId, d1.id);
   } finally {
+    await db.Visit.destroy({ where: { roomId: ctx.undo.rooms } });
+    if (apId) await db.Appointment.destroy({ where: { id: apId } });
     await teardown(ctx);
   }
 });

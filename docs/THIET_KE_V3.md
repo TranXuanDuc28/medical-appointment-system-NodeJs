@@ -1,6 +1,6 @@
 # Thiết kế lại v3: lấy "lượt khám" làm trung tâm cho một phòng khám đa khoa
 
-> Trạng thái: **ĐÃ CHỐT 01/12/2026 (bốn quyết định ở mục 6) — đang thực hiện, pha 0, 1, 3 xong.** Tác giả: nhóm backend.
+> Trạng thái: **ĐÃ CHỐT 01/12/2026 (bốn quyết định ở mục 6) — đang thực hiện, pha 0, 1, 3, 4 xong.** Tác giả: nhóm backend.
 > Mục tiêu: hệ thống khớp quy trình khám thực tế của một **phòng khám đa khoa** (một cơ sở), không còn các điểm vá do mô hình dữ liệu.
 
 ## 1. Nguyên tắc
@@ -199,3 +199,17 @@ Làm hai bước, mỗi bước xanh toàn bộ rồi mới sang bước sau (co
 - `RUN_DB_TESTS=1 npm test`: 122/122 sau 3a và sau 3b. E2E API 119 đạt, trình duyệt 70 đạt, 0 lỗi, 0 mục bỏ qua.
 - Lưu ý: `scripts/smoke-doctor.js` (chạy tay) hỏng ở bước đọc "bác sĩ nổi bật" (dữ liệu demo không có thông tin hiển thị cho hàm đó) — không liên quan pha này; luồng S2→S3→S6→S5 và webhook đã có test riêng (`legacy.flow`, `payment.security`).
 - Bài học quy trình: không thử hoàn tác bằng *bản sửa* của migration trên CSDL đã lên bằng bản cũ (DDL của MySQL không nằm trong giao dịch → trạng thái lửng); luôn khôi phục dump sạch rồi chạy lại cả chu trình.
+
+### Pha 4 — lượt khám thay vé hàng đợi (XONG 01/12)
+Hai bước, mỗi bước xanh toàn bộ rồi mới sang bước sau (commit riêng).
+
+**4a — cấu trúc** (migration `20261208000000-visits-structure`, hoàn tác được): `priority_reasons` (cao tuổi, trẻ nhỏ, thai phụ, khuyết tật, khác, cấp cứu); `visit_calls` (**lịch sử gọi số**: ai gọi lúc nào; nạp từ sự kiện CALL, giữ nguyên thời điểm và người gọi); `queue_counters` (**bộ đếm số thứ tự** theo phòng/ngày/ca, cấp số bằng một câu `INSERT … ON DUPLICATE KEY UPDATE` thay cho khoá dòng phòng + `MAX(seq)`; vé huỷ không làm lùi bộ đếm); vé thêm `priority_reason_code`, `triaged_by/at/note` (người phân loại cấp cứu và ghi chú, lấy từ sự kiện EMERGENCY), `checked_in_by`; **bệnh nhân bắt buộc** (khoá ngoại RESTRICT; lịch hẹn cũ chưa có người bệnh được tạo hồ sơ SELF từ tài khoản đặt lịch); `CHECK`: ưu tiên khác NORMAL ⇔ có lý do. `call_count`/`called_at` giữ làm "chuỗi gọi hiện tại" (đặt lại khi vắng mặt/chuyển phòng); `visit_calls` là nhật ký đầy đủ và luôn bằng số sự kiện CALL.
+
+**4b — đổi tên và giá trị** (migration `20261209000000-visits-rename`, hoàn tác được): `queue_tickets` → `visits`; `ticket_date` → `visit_date`, `booking_id` → `appointment_id`, `patient_profile_id` → `patient_id` (cũng ở `queue_events`/`ai_predictions`: `ticket_id` → `visit_id`); `status` DONE → COMPLETED (bỏ BOOKED/CHECKED_IN/POSTPONED chưa từng dùng; migration dừng nếu còn dữ liệu ở các trạng thái đó), `source` BOOKED → APPOINTMENT, `priority` ELDERLY → PRIORITY; **bỏ `walk_in_name/phone`** (đã ở `patients` từ pha 1); `CHECK` nguồn ↔ lịch hẹn (WALK_IN không có `appointment_id`, APPOINTMENT bắt buộc có) thay cho `chk_queue_identity`; đổi tên chỉ mục và khoá ngoại. Model `QueueTicket` → `Visit`.
+- **Cố ý giữ:** từ vựng "ticket" ở tầng JS/API/socket (`ticketId`, `QUEUE_TICKET_UPDATED`, `ticketDate`, `bookingId`, `patientProfileId`) — là số thứ tự của lượt khám, đổi hàng loạt không thêm giá trị mà làm rủi ro; chúng ánh xạ sang cột mới bằng `field`. `payments.queue_ticket_id` giữ đến pha 5 (hoá đơn). API hàng đợi đổi giá trị (COMPLETED, PRIORITY, APPOINTMENT) và trả thêm `priorityReason`; giao diện lễ tân/phân loại cập nhật theo.
+
+**Diễn tập & kiểm chứng**
+- Dữ liệu mẫu (`fixture-v2`): 4a → 25/25 chỉ số, riêng `patients` và `patients_with_account` +1 **đúng kỳ vọng** (tài khoản `fx-p6` có lịch hẹn nhưng chưa có hồ sơ → tạo hồ sơ SELF; `down` không xoá hồ sơ đã tạo); các bất biến (`counters_behind`, `visits_without_patient`, `priority_without_reason`, `emergency_without_triage`) = 0; `calls_logged` khớp. 4b: 26/26 khớp, hoàn tác và chạy lại đều khớp (kể cả `visits_by_priority`: ELDERLY→PRIORITY).
+- Trong lúc làm phát hiện và sửa **lỗi ở chính migration**: MySQL không cho `NOT NULL` khi khoá ngoại còn `ON DELETE SET NULL`, và không cho `CHECK` dùng cột có khoá ngoại `ON UPDATE CASCADE`; `down` của 4b ban đầu quên dựng lại khoá ngoại bảng con. Mỗi lần sửa đều khôi phục dump sạch rồi chạy lại cả chu trình.
+- CSDL demo thật: sao lưu trước mỗi bước, mọi chỉ số khớp ngay sau di chuyển.
+- `RUN_DB_TESTS=1 npm test`: 126/126 sau 4a và sau 4b (+5 test mới: lịch sử gọi số, bộ đếm, lý do ưu tiên, check-in lịch hẹn cũ, ràng buộc CSDL của `visits`). E2E API 120 đạt, trình duyệt 70 đạt, 0 lỗi, 0 mục bỏ qua.

@@ -1,5 +1,5 @@
 "use strict";
-/** Lịch sử gọi số của một lượt khám: ai gọi, lúc nào (v3 pha 4a). visit_id trỏ queue_tickets (sẽ là visits sau pha 4b). */
+/** Lịch sử gọi số của một lượt khám: ai gọi, lúc nào (v3 pha 4a). visit_id trỏ visits. */
 module.exports = (sequelize, DataTypes) => {
   const VisitCall = sequelize.define(
     "VisitCall",

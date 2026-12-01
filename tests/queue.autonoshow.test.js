@@ -25,16 +25,16 @@ const setup = async () => {
   assert.ok(profile, "cần ít nhất 1 bác sĩ trong DB");
   const room = await db.Room.create({ clinicId: profile.clinicId, specialtyId: profile.specialtyId, code: `AN${Date.now() % 100000}`, name: "Phòng vắng mặt", floor: "9", isActive: true });
   const mk = async (seq, o) =>
-    db.QueueTicket.create({
+    db.Visit.create({
       patientProfileId: (await db.Patient.create({ fullName: `BN ${seq}` })).id,
       roomId: room.id, doctorId: profile.doctorId, ticketDate: todayDate(), shift: "MORNING", seq, displayNo: `AN-${String(seq).padStart(3, "0")}`,
-      source: "WALK_IN", priority: "NORMAL", status: o.status, walkInName: `BN ${seq}`, checkInAt: new Date(), callCount: o.callCount ?? 1,
+      source: "WALK_IN", priority: "NORMAL", status: o.status, checkInAt: new Date(), callCount: o.callCount ?? 1,
       calledAt: o.calledAt || null, postponedCount: 0, sortAt: new Date(),
     });
   const cleanup = async () => {
-    const t = await db.QueueTicket.findAll({ where: { roomId: room.id }, attributes: ["id"], raw: true });
+    const t = await db.Visit.findAll({ where: { roomId: room.id }, attributes: ["id"], raw: true });
     if (t.length) await db.QueueEvent.destroy({ where: { ticketId: t.map((x) => x.id) } });
-    await db.QueueTicket.destroy({ where: { roomId: room.id } });
+    await db.Visit.destroy({ where: { roomId: room.id } });
     await require("../src/utils/devPurge").dropOrphanPatients(db);
     await db.Room.destroy({ where: { id: room.id } });
   };
@@ -53,7 +53,7 @@ test("autoNoShow: chỉ động vào vé CALLED quá hạn; lần 1 xếp lại 
     // Lưu ý: quét toàn bảng nên có thể trúng vé CALLED quá hạn khác ngoài test; chỉ khẳng định trên vé của phòng tạm
     const r1 = await s.queue.autoNoShow({ timeoutMin: 10 });
     assert.ok(r1.requeued >= 1);
-    const get = (id) => s.db.QueueTicket.findOne({ where: { id }, raw: true });
+    const get = (id) => s.db.Visit.findOne({ where: { id }, raw: true });
     let a = await get(stale.id);
     assert.equal(a.status, "WAITING", "lần 1: xếp lại hàng chờ");
     assert.equal(a.callCount, 0);
@@ -69,7 +69,7 @@ test("autoNoShow: chỉ động vào vé CALLED quá hạn; lần 1 xếp lại 
     assert.equal(rq.actorUserId, null, "actor là hệ thống");
 
     // Lần 2: gọi lại rồi lại bỏ mặc -> NO_SHOW (kết thúc)
-    await s.db.QueueTicket.update({ status: "CALLED", calledAt: minutesAgo(30), callCount: 1 }, { where: { id: stale.id } });
+    await s.db.Visit.update({ status: "CALLED", calledAt: minutesAgo(30), callCount: 1 }, { where: { id: stale.id } });
     const r2 = await s.queue.autoNoShow({ timeoutMin: 10 });
     assert.ok(r2.noShow >= 1);
     a = await get(stale.id);
@@ -95,9 +95,9 @@ test("autoNoShow: giải phóng bác sĩ (hết DOCTOR_BUSY)", dbOpt, async () =
     const called = await s.mk(1, { status: "CALLED", calledAt: minutesAgo(45) });
     await s.mk(2, { status: "WAITING", callCount: 0 });
     await s.queue.autoNoShow({ timeoutMin: 10 });
-    const row = await s.db.QueueTicket.findOne({ where: { id: called.id }, raw: true });
+    const row = await s.db.Visit.findOne({ where: { id: called.id }, raw: true });
     assert.notEqual(row.status, "CALLED");
-    const busy = await s.db.QueueTicket.count({ where: { roomId: s.room.id, status: ["CALLED", "IN_PROGRESS"] } });
+    const busy = await s.db.Visit.count({ where: { roomId: s.room.id, status: ["CALLED", "IN_PROGRESS"] } });
     assert.equal(busy, 0, "không còn vé nào chiếm bác sĩ");
   } finally {
     await s.cleanup();
@@ -109,9 +109,9 @@ test("autoNoShow: bác sĩ gọi lại trong lúc chờ thì không bị đánh 
   try {
     const t = await s.mk(1, { status: "CALLED", calledAt: minutesAgo(30) });
     // Mô phỏng bác sĩ vừa gọi lại sau khi quét đã chọn vé: calledAt mới
-    await s.db.QueueTicket.update({ calledAt: new Date() }, { where: { id: t.id } });
+    await s.db.Visit.update({ calledAt: new Date() }, { where: { id: t.id } });
     await s.queue.autoNoShow({ timeoutMin: 10 });
-    assert.equal((await s.db.QueueTicket.findOne({ where: { id: t.id }, raw: true })).status, "CALLED");
+    assert.equal((await s.db.Visit.findOne({ where: { id: t.id }, raw: true })).status, "CALLED");
   } finally {
     await s.cleanup();
   }

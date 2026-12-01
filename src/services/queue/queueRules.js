@@ -3,7 +3,7 @@
  *
  * Máy trạng thái của vé:
  *
- *   (check-in / walk-in) ──► WAITING ──call──► CALLED ──start──► IN_PROGRESS ──finish──► DONE
+ *   (check-in / walk-in) ──► WAITING ──call──► CALLED ──start──► IN_PROGRESS ──finish──► COMPLETED
  *                             │  ▲  │            │ ▲
  *                 postpone ◄──┘  │  └─cancel─►CANCELLED   call (gọi lại, tối đa 3 lần)
  *                 emergency (ưu tiên) ┘            │
@@ -18,7 +18,7 @@ const STATUS = Object.freeze({
   WAITING: "WAITING",
   CALLED: "CALLED",
   IN_PROGRESS: "IN_PROGRESS",
-  DONE: "DONE",
+  COMPLETED: "COMPLETED",
   NO_SHOW: "NO_SHOW",
   CANCELLED: "CANCELLED",
 });
@@ -88,11 +88,11 @@ const MIN = 60 * 1000;
 const computeSortAt = ({ source, slotStart, checkInAt, priority }) => {
   const arrived = new Date(checkInAt).getTime();
   let base = arrived;
-  if (source === "BOOKED" && slotStart) {
+  if (source === "APPOINTMENT" && slotStart) {
     const slot = new Date(slotStart).getTime();
     base = arrived > slot + CONFIG.GRACE_MIN * MIN ? arrived : slot;
   }
-  if (priority === "ELDERLY") base -= CONFIG.ELDERLY_BONUS_MIN * MIN;
+  if (priority === "PRIORITY") base -= CONFIG.ELDERLY_BONUS_MIN * MIN;
   return new Date(base);
 };
 

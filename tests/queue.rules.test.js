@@ -8,7 +8,7 @@ const MIN = 60 * 1000;
 const at = (hhmm) => new Date(`2026-11-12T${hhmm}:00+07:00`);
 
 test("máy trạng thái: mỗi sự kiện chỉ hợp lệ từ đúng trạng thái nguồn", () => {
-  const all = ["WAITING", "CALLED", "IN_PROGRESS", "DONE", "NO_SHOW", "CANCELLED"];
+  const all = ["WAITING", "CALLED", "IN_PROGRESS", "COMPLETED", "NO_SHOW", "CANCELLED"];
   const expect = {
     CALL: ["WAITING", "CALLED"],
     START: ["CALLED"],
@@ -23,21 +23,21 @@ test("máy trạng thái: mỗi sự kiện chỉ hợp lệ từ đúng trạng
     for (const s of all) assert.equal(R.canTransition(event, s), froms.includes(s), `${event} từ ${s}`);
   }
   // Trạng thái kết thúc không còn chuyển đi đâu
-  for (const s of ["DONE", "NO_SHOW"]) {
+  for (const s of ["COMPLETED", "NO_SHOW"]) {
     for (const event of Object.keys(expect)) if (event !== "REVIVE") assert.equal(R.canTransition(event, s), false);
   }
 });
 
 test("computeSortAt: lịch hẹn đúng giờ giữ giờ hẹn; đến trễ quá 15' tính như vãng lai", () => {
   const slotStart = at("09:00");
-  assert.equal(+R.computeSortAt({ source: "BOOKED", slotStart, checkInAt: at("08:20"), priority: "NORMAL" }), +slotStart, "đến sớm");
-  assert.equal(+R.computeSortAt({ source: "BOOKED", slotStart, checkInAt: at("09:10"), priority: "NORMAL" }), +slotStart, "trễ 10' vẫn trong thời gian ân hạn");
-  assert.equal(+R.computeSortAt({ source: "BOOKED", slotStart, checkInAt: at("09:40"), priority: "NORMAL" }), +at("09:40"), "trễ 40' mất ưu tiên giờ hẹn");
+  assert.equal(+R.computeSortAt({ source: "APPOINTMENT", slotStart, checkInAt: at("08:20"), priority: "NORMAL" }), +slotStart, "đến sớm");
+  assert.equal(+R.computeSortAt({ source: "APPOINTMENT", slotStart, checkInAt: at("09:10"), priority: "NORMAL" }), +slotStart, "trễ 10' vẫn trong thời gian ân hạn");
+  assert.equal(+R.computeSortAt({ source: "APPOINTMENT", slotStart, checkInAt: at("09:40"), priority: "NORMAL" }), +at("09:40"), "trễ 40' mất ưu tiên giờ hẹn");
   assert.equal(+R.computeSortAt({ source: "WALK_IN", checkInAt: at("08:30"), priority: "NORMAL" }), +at("08:30"));
 });
 
 test("computeSortAt: người cao tuổi/trẻ nhỏ được xếp sớm hơn 30 phút (ưu tiên có giới hạn)", () => {
-  const t = R.computeSortAt({ source: "WALK_IN", checkInAt: at("10:00"), priority: "ELDERLY" });
+  const t = R.computeSortAt({ source: "WALK_IN", checkInAt: at("10:00"), priority: "PRIORITY" });
   assert.equal(+t, +at("09:30"));
 });
 
