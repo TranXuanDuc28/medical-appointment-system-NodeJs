@@ -27,7 +27,7 @@ module.exports = (sequelize, DataTypes) => {
     User.belongsTo(models.AllCode, { foreignKey: "roleId", as: "roleData", ...ref });
     User.hasOne(models.DoctorProfile, { foreignKey: "doctorId", as: "doctorProfile" });
     User.hasMany(models.DeviceToken, { foreignKey: "userId", as: "deviceTokens" });
-    User.hasMany(models.PatientProfile, { foreignKey: "ownerUserId", as: "profiles" });
+    User.hasMany(models.AccountPatient, { foreignKey: "userId", as: "patientLinks" });
     User.hasMany(models.Schedule, { foreignKey: "doctorId", as: "schedules" });
     User.hasMany(models.Booking, { foreignKey: "patientId", as: "bookingsAsPatient" });
     User.hasMany(models.Booking, { foreignKey: "doctorId", as: "bookingsAsDoctor" });

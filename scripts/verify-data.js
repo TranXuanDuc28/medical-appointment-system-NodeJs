@@ -27,9 +27,22 @@ const METRICS = {
   rooms: { v2: () => one("SELECT COUNT(*) FROM rooms") },
   /** Người được khám: hồ sơ bệnh nhân (chưa xoá) + mỗi người vãng lai phân biệt theo (tên, SĐT). v3: bảng patients. */
   patients: {
-    v2: async () =>
-      (await one("SELECT COUNT(*) FROM patient_profiles WHERE deleted_at IS NULL")) +
-      (await one("SELECT COUNT(*) FROM (SELECT DISTINCT walk_in_name, COALESCE(walk_in_phone,'') FROM queue_tickets WHERE booking_id IS NULL AND walk_in_name IS NOT NULL) w")),
+    v2: async () => {
+      // Sau pha 1 bảng patients đã thay patient_profiles (và đã gồm cả người vãng lai)
+      if (await hasTable("patients")) return one("SELECT COUNT(*) FROM patients WHERE deleted_at IS NULL");
+      return (
+        (await one("SELECT COUNT(*) FROM patient_profiles WHERE deleted_at IS NULL")) +
+        (await one("SELECT COUNT(*) FROM (SELECT DISTINCT walk_in_name, COALESCE(walk_in_phone,'') FROM queue_tickets WHERE booking_id IS NULL AND walk_in_name IS NOT NULL) w"))
+      );
+    },
+  },
+  /** Bất biến từ pha 1: mọi vé vãng lai phải gắn một bệnh nhân (trước pha 1 luôn tính là 0 để không báo giả). */
+  walk_in_tickets_without_patient: {
+    v2: async () => ((await hasTable("patients")) ? one("SELECT COUNT(*) FROM queue_tickets WHERE booking_id IS NULL AND patient_profile_id IS NULL") : 0),
+  },
+  /** Người có tài khoản (mọi hồ sơ cũ đều phải còn liên kết). Trước pha 1 = số hồ sơ chưa xoá. */
+  patients_with_account: {
+    v2: async () => ((await hasTable("account_patients")) ? one("SELECT COUNT(DISTINCT p.id) FROM patients p JOIN account_patients a ON a.patient_id = p.id WHERE p.deleted_at IS NULL") : one("SELECT COUNT(*) FROM patient_profiles WHERE deleted_at IS NULL")),
   },
 
   // --- đặt lịch (nhóm theo ý nghĩa, không theo mã S1–S6)
@@ -94,7 +107,7 @@ const sortKeys = (v) => (v && typeof v === "object" ? Object.fromEntries(Object.
         if (!ok) bad++;
         console.log(`  ${ok ? "✓" : "✗"}  ${name}${ok ? "" : `: trước ${JSON.stringify(before.metrics[name])} ≠ nay ${JSON.stringify(now.metrics[name])}`}`);
       }
-      for (const name of ["overbooked_slots", "duplicate_queue_numbers"]) if (now.metrics[name]) { bad++; console.log(`  ✗  bất biến ${name} phải bằng 0 nhưng là ${now.metrics[name]}`); }
+      for (const name of ["overbooked_slots", "duplicate_queue_numbers", "walk_in_tickets_without_patient"]) if (now.metrics[name]) { bad++; console.log(`  ✗  bất biến ${name} phải bằng 0 nhưng là ${now.metrics[name]}`); }
       console.log(bad ? `\n❌ ${bad} chỉ số lệch` : "\n✅ Mọi chỉ số khớp");
       process.exitCode = bad ? 1 : 0;
     } else if (!saveTo) {

@@ -130,8 +130,8 @@ const cleanup = async (ctx) => {
   if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
   await db.Room.destroy({ where: { id: created.rooms } });
   if (uids.length) {
-    await db.PatientProfile.destroy({ where: { ownerUserId: uids }, force: true });
     await db.User.destroy({ where: { id: uids }, force: true });
+    await require("../src/utils/devPurge").dropOrphanPatients(db);
   }
   await db.MlModelVersion.destroy({ where: { version: ["test-v1", "test-tri-1"] } });
   ctx.queueAi.clearCaches();

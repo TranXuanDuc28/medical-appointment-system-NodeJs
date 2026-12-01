@@ -97,11 +97,12 @@ const dayStr = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDate
       ids[a.email] = id;
       out.accounts.push({ email: a.email, role: a.role });
       if (a.role === "R3") {
-        const has = await db.PatientProfile.findOne({ where: { ownerUserId: id, relationship: "SELF" }, raw: true });
+        const has = await db.AccountPatient.findOne({ where: { userId: id, relationship: "SELF" }, raw: true });
         if (!has) {
-          await db.PatientProfile.create({
-            ownerUserId: id, relationship: "SELF", fullName: `${a.first} ${a.last}`, dateOfBirth: a.dob, gender: a.gender, phoneNumber: "0900000000", address: "Đà Nẵng",
+          const person = await db.Patient.create({
+            fullName: `${a.first} ${a.last}`, dateOfBirth: a.dob, gender: a.gender, phoneNumber: "0900000000", address: "Đà Nẵng",
           });
+          await db.AccountPatient.create({ userId: id, patientId: person.id, relationship: "SELF" });
         }
       }
     }
@@ -111,7 +112,8 @@ const dayStr = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDate
       const patientId = ids[email];
       const exists = await db.Booking.findOne({ where: { patientId, workDate: today }, raw: true }); // đã có lịch hôm nay thì thôi (chạy lại không nhân đôi)
       if (exists) return;
-      const profile = await db.PatientProfile.findOne({ where: { ownerUserId: patientId, relationship: "SELF" }, raw: true });
+      const link = await db.AccountPatient.findOne({ where: { userId: patientId, relationship: "SELF" }, raw: true });
+      const profile = link ? { id: link.patientId } : null;
       await db.Booking.create({
         code: `DEMO${String(patientId).padStart(4, "0")}${timeType}`.slice(0, 16), doctorId: doc.doctorId, workDate: today, timeType,
         patientId, patientProfileId: profile ? profile.id : null, statusId: "S2", source: "ONLINE", symptoms: "Demo",

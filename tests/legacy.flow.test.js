@@ -60,6 +60,7 @@ const setup = async () => {
     if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
     await db.DoctorProfile.destroy({ where: { doctorId: doctor.id } });
     if (created.users.length) await db.User.destroy({ where: { id: created.users }, force: true });
+    await require("../src/utils/devPurge").dropOrphanPatients(db);
   };
   return { db, svc, patientSvc, dateMs: dateToMs(DATE), doctor, makeBooking, statusOf, paymentOf, cleanup };
 };

@@ -1,6 +1,6 @@
 # Thiết kế lại v3: lấy "lượt khám" làm trung tâm cho một phòng khám đa khoa
 
-> Trạng thái: **ĐÃ CHỐT 01/12/2026 (bốn quyết định ở mục 6) — đang thực hiện, pha 0 xong.** Tác giả: nhóm backend.
+> Trạng thái: **ĐÃ CHỐT 01/12/2026 (bốn quyết định ở mục 6) — đang thực hiện, pha 0–1 xong.** Tác giả: nhóm backend.
 > Mục tiêu: hệ thống khớp quy trình khám thực tế của một **phòng khám đa khoa** (một cơ sở), không còn các điểm vá do mô hình dữ liệu.
 
 ## 1. Nguyên tắc
@@ -172,3 +172,12 @@ Thứ tự thực hiện: **0 → 1 → 3 → 4 → 5 → 2 → 6 → 7**. Pha 3
 - `scripts/verify-data.js`: chụp/so **chỉ số nghiệp vụ** (không theo tên bảng) trước/sau mỗi pha; có bất biến phải bằng 0 (vượt chỗ, trùng số thứ tự).
 - `scripts/legacy-fixture.js`: dữ liệu mẫu *đủ mọi trường hợp* (13 lịch hẹn, 16 vé, 5 bệnh án, 9 hoá đơn…), gồm các ca biên của luồng cũ: S3 không có bệnh án (L10), S3 không có cả hoá đơn, S5 không bệnh án, đơn thuốc thiếu mã thuốc, tài khoản không có hồ sơ bệnh nhân, giữ chỗ quá hạn, người vãng lai trùng tên/SĐT, vãng lai đã/chưa thu. Chỉ chạy trên CSDL có tên kết thúc `_fixture`.
 - `tests/legacy.flow.test.js`: 4 test đặc tả hành vi luồng cũ (S3→S6, thu ngân S6→S5 giữ nguyên tiền khám/thuốc, ai thấy gì ở màn bác sĩ/thu ngân kể cả hình dạng `totalPrice` chuỗi, danh sách lịch của bệnh nhân). Các pha sau phải tái hiện đúng kết quả này (hoặc đổi có chủ đích và ghi ở đây).
+
+### Pha 1 — bệnh nhân tách khỏi tài khoản (XONG 01/12)
+- **Migration `20261205000000-patients-split`** (hoàn tác được): `patient_profiles` → `patients` + `account_patients`. **Giữ nguyên id** (`patients.id` = id hồ sơ cũ) nên chỉ phải đổi 3 khoá ngoại (`bookings`, `medical_records`, `queue_tickets`), không đổi dữ liệu. Người vãng lai gom theo (họ tên, SĐT): mỗi người một `patients`, mọi vé vãng lai đều gắn một bệnh nhân.
+- **Diễn tập trên dữ liệu mẫu** (`backups/fixture-v2.sql`): up → 15/15 chỉ số khớp; down → khớp; up lại → khớp. "Nguyễn Văn A 0911000111" (2 lượt, hai ngày) gộp thành 1 người; cùng tên khác SĐT và không SĐT tách riêng. Trên CSDL demo thật: trước/sau di chuyển 17/17 chỉ số khớp (so với bản sao lưu `clinic_queue-20261201-132508.sql`).
+- **Code:** models `Patient`, `AccountPatient` (thay `PatientProfile`); đặt lịch tạo `patients` + liên kết SELF; vãng lai tạo/dùng lại bệnh nhân (trùng họ tên không phân biệt hoa thường + SĐT; không SĐT thì luôn tạo mới); `patientId` để chọn lại người đã khám; ngày sinh (không bắt buộc) cho ưu tiên tự động ≥65/≤6 tuổi; `GET /api/queue/patients/search` (quyền đăng ký vãng lai, tối đa 10, chặn ký tự đại diện, kèm số lần khám/lần gần nhất); vé trả thêm `patientId`.
+- **Giao diện lễ tân:** ô "Bệnh nhân đã khám trước?" tìm theo tên/SĐT, chọn → "Tái khám" (khoá họ tên/SĐT/ngày sinh), bỏ chọn được; ô ngày sinh.
+- **Quyền riêng tư:** tìm bệnh nhân chỉ dành cho người có quyền đăng ký vãng lai (lễ tân); điều dưỡng, bệnh nhân bị 403.
+- **Test:** 122/122 có DB (117 + 5 mới: vãng lai là người thật, tái khám bằng patientId, ngày sinh → ưu tiên, tìm kiếm, liên kết SELF); E2E API 114 đạt, trình duyệt 70 đạt, 0 lỗi. Test/script dùng `dropOrphanPatients` để dọn bệnh nhân vãng lai do test tạo.
+- **Cố ý để lại cho pha sau:** cột vẫn tên `patient_profile_id` (đổi thành `patient_id` ở pha 3–4 khi đổi tên `bookings`/`queue_tickets`); `walk_in_name/phone` trên vé vẫn được ghi song song (bỏ ở pha 4). `scripts/legacy-fixture.js` chỉ chạy trên schema v2; các pha sau dùng dump `fixture-v2.sql` rồi cho migration chạy lên.

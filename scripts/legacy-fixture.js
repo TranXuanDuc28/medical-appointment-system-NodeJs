@@ -9,6 +9,8 @@
  *
  * An toàn: từ chối chạy nếu tên CSDL không kết thúc bằng `_fixture` (trừ khi --force); từ chối chạy lần hai (email fx-*).
  * Dữ liệu có các tình huống biên mà luồng cũ thật sự tạo ra (xem chú thích "BIÊN" bên dưới).
+ * LƯU Ý: chỉ chạy được trên schema v2 (trước pha 1). Từ pha 1 trở đi hãy khôi phục dump đã dựng sẵn `../backups/fixture-v2.sql`
+ * rồi cho chạy migration lên — đó chính là cách diễn tập di chuyển dữ liệu.
  */
 require("dotenv").config({ quiet: true });
 const bcrypt = require("bcryptjs");
@@ -50,8 +52,9 @@ const shiftOf = (tc) => (["T1", "T2", "T3", "T4"].includes(tc) ? "MORNING" : "AF
       counters.users++;
       let selfId = null;
       if (withSelf) {
-        const p = await db.PatientProfile.create({ ownerUserId: u.id, relationship: "SELF", fullName: `${first} ${last}`, dateOfBirth: dob, phoneNumber: "0900000000", address: "Đà Nẵng", insuranceNumber: key === "p1" ? "DN4010000001" : null, bloodType: key === "p1" ? "O+" : null, allergies: key === "p1" ? "Penicillin" : null });
-        selfId = Number(p.id); counters.profiles++;
+        const [ins] = await db.sequelize.query("INSERT INTO patient_profiles (owner_user_id, relationship, full_name, date_of_birth, phone_number, address, insurance_number, blood_type, allergies) VALUES (?,?,?,?,?,?,?,?,?)",
+          { replacements: [u.id, "SELF", `${first} ${last}`, dob, "0900000000", "Đà Nẵng", key === "p1" ? "DN4010000001" : null, key === "p1" ? "O+" : null, key === "p1" ? "Penicillin" : null] });
+        selfId = Number(ins); counters.profiles++;
       }
       return { id: Number(u.id), selfId };
     };
@@ -63,7 +66,8 @@ const shiftOf = (tc) => (["T1", "T2", "T3", "T4"].includes(tc) ? "MORNING" : "AF
       p5: await mkUser("p5", "Hoàng", "Văn Năm", true, "2001-01-20"),
       p6: await mkUser("p6", "Đỗ", "Thị Sáu", false), // BIÊN: tài khoản KHÔNG có hồ sơ bệnh nhân (dữ liệu cũ)
     };
-    const child = await db.PatientProfile.create({ ownerUserId: P.p1.id, relationship: "CHILD", fullName: "Nguyễn Bé Con", dateOfBirth: "2021-06-01", phoneNumber: "0900000000" }); // đặt hộ con nhỏ
+    const [childId] = await db.sequelize.query("INSERT INTO patient_profiles (owner_user_id, relationship, full_name, date_of_birth, phone_number) VALUES (?,?,?,?,?)", { replacements: [P.p1.id, "CHILD", "Nguyễn Bé Con", "2021-06-01", "0900000000"] }); // đặt hộ con nhỏ
+    const child = { id: childId };
     counters.profiles++;
 
     /* ------------------------------ tiện ích tạo bản ghi ------------------------------ */

@@ -42,8 +42,8 @@ const cleanup = async (db, doctorId, workDate) => {
   await db.Booking.destroy({ where: { doctorId, workDate } });
   if (ids.length) {
     await db.Booking.destroy({ where: { patientId: ids } });
-    await db.PatientProfile.destroy({ where: { ownerUserId: ids }, force: true });
     await db.User.destroy({ where: { id: ids }, force: true });
+    await require("../src/utils/devPurge").dropOrphanPatients(db);
   }
   await db.Schedule.destroy({ where: { doctorId, workDate } });
 };

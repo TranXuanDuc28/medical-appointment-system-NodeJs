@@ -188,7 +188,6 @@ class Client {
   const others = await db.User.findAll({ where: { email: { [db.Sequelize.Op.like]: "e2e-%" } }, attributes: ["id"], raw: true, paranoid: false });
   const allIds = [...new Set([...uids, ...others.map((u) => u.id)])];
   await db.Booking.destroy({ where: { patientId: allIds } });
-  await db.PatientProfile.destroy({ where: { ownerUserId: allIds }, force: true });
   for (const k of created.scheduleKeys) await db.Schedule.destroy({ where: k });
   const hb = await db.HandBook_Translation.findAll({ where: { title: hbTitle }, attributes: ["handbookId"], raw: true });
   for (const h of hb) {
@@ -196,6 +195,7 @@ class Client {
     await db.HandBook.destroy({ where: { id: h.handbookId } });
   }
   await db.User.destroy({ where: { id: allIds }, force: true });
+  await require("../src/utils/devPurge").dropOrphanPatients(db);
 
   console.log(`\n${fail ? "❌" : "✅"} ${pass} đạt, ${fail} thất bại`);
   await db.sequelize.close();

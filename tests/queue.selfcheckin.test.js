@@ -94,8 +94,8 @@ test("tự check-in quá sớm bị chặn (TOO_EARLY), trong cửa sổ thì đ
     if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
     await db.Room.destroy({ where: { id: created.rooms } });
     if (uids.length) {
-      await db.PatientProfile.destroy({ where: { ownerUserId: uids }, force: true });
       await db.User.destroy({ where: { id: uids }, force: true });
+      await require("../src/utils/devPurge").dropOrphanPatients(db);
     }
   }
 });
