@@ -138,7 +138,7 @@ const waitUntil = async (fn, ms = 8000) => {
       const full = res.filter((r) => r.errCode === 4).length;
       const other = res.length - ok - full;
       const slot = await db.Schedule.findOne({ where: { doctorId: doctor.id, workDate: d, timeType: "T1" }, raw: true });
-      const held = await db.Booking.count({ where: { doctorId: doctor.id, workDate: d } });
+      const held = await db.Appointment.count({ where: { doctorId: doctor.id, workDate: d } });
       R.overbooking = { requests: N, capacity: CAP, succeeded: ok, rejectedFull: full, otherErrors: other, bookingsInDb: held, currentNumber: Number(slot.currentNumber), totalMs: Math.round(now() - t0) };
       if (ok !== CAP || held !== CAP || Number(slot.currentNumber) > CAP) problems.push(`OVERBOOKING: ${ok} thành công / ${held} trong DB / currentNumber ${slot.currentNumber}, sức chứa ${CAP}`);
       if (other) problems.push(`Đặt lịch đồng thời: ${other} yêu cầu lỗi lạ (ví dụ: ${JSON.stringify(res.find((r) => ![0, 4].includes(r.errCode)))})`);
@@ -171,7 +171,7 @@ const waitUntil = async (fn, ms = 8000) => {
     for (let i = 0; i < N; i++) {
       const p = await mkUser("R3", `p${i}`);
       const doc = doctors[i % ROOMS];
-      const b = await db.Booking.create({ code: `LT${stamp % 1e7}${i}`.slice(0, 16), doctorId: doc.id, workDate: today, timeType: "T2", patientId: p.id, statusId: "S2", source: "ONLINE" });
+      const b = await db.Appointment.create({ code: `LT${stamp % 1e7}${i}`.slice(0, 16), doctorId: doc.id, workDate: today, timeType: "T2", bookedByUserId: p.id, statusId: "S2", source: "ONLINE" });
       patients.push({ ...p, doc, bookingId: Number(b.id) });
     }
 
@@ -293,9 +293,9 @@ const waitUntil = async (fn, ms = 8000) => {
       const guests = await db.User.findAll({ where: { email: { [db.Sequelize.Op.like]: "load-%" } }, attributes: ["id"], raw: true, paranoid: false });
       const uids = [...new Set([...cleanup.users, ...guests.map((g) => g.id)])];
       if (uids.length) {
-        const bk = await db.Booking.findAll({ where: { patientId: uids }, attributes: ["id"], raw: true });
+        const bk = await db.Appointment.findAll({ where: { bookedByUserId: uids }, attributes: ["id"], raw: true });
         if (bk.length) await db.Notification.destroy({ where: { userId: uids } }).catch(() => {});
-        await db.Booking.destroy({ where: { patientId: uids } });
+        await db.Appointment.destroy({ where: { bookedByUserId: uids } });
       }
       if (cleanup.schedules.length) await db.Schedule.destroy({ where: { id: cleanup.schedules } });
       if (cleanup.overbookDoctor) await db.Schedule.destroy({ where: { doctorId: cleanup.overbookDoctor, workDate: cleanup.overbookDate, timeType: "T1" } });

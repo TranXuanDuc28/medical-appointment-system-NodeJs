@@ -37,7 +37,7 @@ const activeWhere = () => ({
 });
 
 const countOccupied = (slotKey, transaction) =>
-  db.Booking.count({ where: { ...slotWhere(slotKey), ...activeWhere() }, transaction });
+  db.Appointment.count({ where: { ...slotWhere(slotKey), ...activeWhere() }, transaction });
 
 /** Đồng bộ schedules.current_patients/status với số booking thực tế (gọi trong transaction đã khoá slot). */
 const refreshSlot = async (slotKey, transaction) => {
@@ -167,8 +167,8 @@ const createBooking = async (data) => {
     const profile = { id: selfLink.patientId };
 
     // 4. Chặn trùng giờ: cùng bệnh nhân không giữ 2 lịch cùng ngày + khung giờ (bất kỳ bác sĩ)
-    const clash = await db.Booking.findOne({
-      where: { patientId: user.id, workDate: slotKey.workDate, timeType: slotKey.timeType, ...activeWhere() },
+    const clash = await db.Appointment.findOne({
+      where: { bookedByUserId: user.id, workDate: slotKey.workDate, timeType: slotKey.timeType, ...activeWhere() },
       transaction: t,
     });
     if (clash) {
@@ -178,15 +178,15 @@ const createBooking = async (data) => {
 
     // 5. Tạo booking giữ chỗ (S1). Token xác nhận chỉ lưu dạng hash; bản gốc chỉ gửi qua email.
     const token = crypto.randomUUID();
-    const booking = await db.Booking.create(
+    const booking = await db.Appointment.create(
       {
         code: newTicketCode(),
         status: STATUS.HELD,
         doctorId: slotKey.doctorId,
         workDate: slotKey.workDate,
         timeType: slotKey.timeType,
-        patientId: user.id,
-        patientProfileId: profile.id,
+        bookedByUserId: user.id,
+        patientId: profile.id,
         source: "ONLINE",
         symptoms: data.symptoms || null,
         confirmTokenHash: sha256(token),
@@ -222,14 +222,14 @@ const createBooking = async (data) => {
 const cancelBookingById = async (bookingId, { actor, force = false, reason = null } = {}) => {
   const t = await newTransaction();
   try {
-    const booking = await db.Booking.findOne({ where: { id: bookingId }, transaction: t, raw: false });
+    const booking = await db.Appointment.findOne({ where: { id: bookingId }, transaction: t, raw: false });
     if (!booking) {
       await t.rollback();
       return { errCode: 2, errMessage: "Không tìm thấy lịch hẹn!" };
     }
     if (!force) {
       const perms = (actor && actor.permissions) || new Set();
-      const isOwner = actor && perms.has("booking:cancel:own") && String(booking.patientId) === String(actor.id);
+      const isOwner = actor && perms.has("booking:cancel:own") && String(booking.bookedByUserId) === String(actor.id);
       const isOwnDoctor = actor && perms.has("booking:cancel:assigned") && String(booking.doctorId) === String(actor.id);
       const isAdmin = perms.has("booking:cancel:any");
       if (!isOwner && !isOwnDoctor && !isAdmin) {
@@ -259,7 +259,7 @@ const cancelBookingById = async (bookingId, { actor, force = false, reason = nul
 /** Xác nhận email: chỉ chấp nhận khi còn trong thời hạn giữ chỗ. */
 const verifyBooking = async ({ token, doctorId }) => {
   if (!token || !doctorId) return { errCode: 1, errMessage: "Missing parameter" };
-  const booking = await db.Booking.findOne({
+  const booking = await db.Appointment.findOne({
     where: { doctorId, confirmTokenHash: sha256(token), status: STATUS.HELD },
     raw: false,
   });
@@ -276,7 +276,7 @@ const verifyBooking = async ({ token, doctorId }) => {
 
 /** Quét các lịch hẹn HELD quá hạn giữ chỗ -> EXPIRED và nhả slot. Trả về số booking đã nhả. */
 const releaseExpiredHolds = async () => {
-  const expired = await db.Booking.findAll({
+  const expired = await db.Appointment.findAll({
     where: { status: STATUS.HELD, holdExpiresAt: { [Op.lt]: new Date() } },
     attributes: ["id"],
     raw: true,

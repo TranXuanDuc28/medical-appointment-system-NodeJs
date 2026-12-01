@@ -16,7 +16,7 @@ module.exports = (sequelize, DataTypes) => {
   MedicalRecord.associate = (models) => {
     MedicalRecord.belongsTo(models.User, { foreignKey: "doctorId", as: "doctorData" });
     MedicalRecord.belongsTo(models.User, { foreignKey: "patientId", as: "patientData" });
-    MedicalRecord.belongsTo(models.Booking, { foreignKey: "bookingId", as: "booking" });
+    MedicalRecord.belongsTo(models.Appointment, { foreignKey: "bookingId", as: "booking" });
   };
   return MedicalRecord;
 };

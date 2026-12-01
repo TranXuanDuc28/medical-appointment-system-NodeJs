@@ -78,15 +78,15 @@ const setup = async () => {
     raw: false,
   });
   if (made) created.scheduleId = sched.id;
-  const booking = await db.Booking.create({
+  const booking = await db.Appointment.create({
     code: `RM${Date.now() % 1e10}`.slice(0, 16), doctorId: doctor.doctorId, workDate: date, timeType: "T1",
-    patientId, statusId: "S2", source: "ONLINE",
+    bookedByUserId: patientId, statusId: "S2", source: "ONLINE",
   });
   created.bookings.push(booking.id);
   const cleanup = async () => {
     const { Op } = require("sequelize");
     await db.Notification.destroy({ where: { userId: { [Op.in]: created.users } } });
-    await db.Booking.destroy({ where: { id: { [Op.in]: created.bookings } } });
+    await db.Appointment.destroy({ where: { id: { [Op.in]: created.bookings } } });
     if (created.scheduleId) await db.Schedule.destroy({ where: { id: created.scheduleId } });
     await db.User.destroy({ where: { id: { [Op.in]: created.users } }, force: true });
   };
@@ -119,7 +119,7 @@ test("scanDueReminders: gửi nhắc 24h đúng 1 lần, 2h riêng, không gửi
 
     // Lịch đã huỷ thì không nhắc
     await s.db.Notification.destroy({ where: { userId: s.patientId } });
-    await s.db.Booking.update({ status: "CANCELLED" }, { where: { id: s.booking.id } });
+    await s.db.Appointment.update({ status: "CANCELLED" }, { where: { id: s.booking.id } });
     r = await reminders.scanDueReminders(new Date(s.slotAt.getTime() - 23 * HOUR));
     assert.equal(r.sent, 0);
   } finally {

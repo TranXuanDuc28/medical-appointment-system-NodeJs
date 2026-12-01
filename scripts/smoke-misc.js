@@ -141,7 +141,7 @@ async function writeChecks() {
   const DATE = "2099-06-01";
   const sch = await db.Schedule.create({ doctorId: 21, workDate: DATE, timeType: "T3", maxNumber: 3, currentNumber: 0, status: "available" });
   cleanup.schedules.push(sch.id);
-  const bk = await db.Booking.create({ code: "SMOKEMISC1", doctorId: 21, workDate: DATE, timeType: "T3", patientId: 1, statusId: "S2", source: "ONLINE" });
+  const bk = await db.Appointment.create({ code: "SMOKEMISC1", doctorId: 21, workDate: DATE, timeType: "T3", bookedByUserId: 1, statusId: "S2", source: "ONLINE" });
   cleanup.bookings.push(bk.id);
   const { dateToMs } = require("../src/utils/dateKey");
   const sl = await call(pkgC.getPackageBookingSlots, { query: { facilityId: "23", date: dateToMs(DATE), doctorId: "21", lang: "vi" } });
@@ -223,7 +223,7 @@ async function doCleanup() {
   const w = (e) => console.log("cleanup warn:", e.message);
   await db.HealthAssessment.destroy({ where: { id: cleanup.assessments } }).catch(w);
   await db.Message.destroy({ where: { id: cleanup.messages } }).catch(w);
-  await db.Booking.destroy({ where: { id: cleanup.bookings } }).catch(w);
+  await db.Appointment.destroy({ where: { id: cleanup.bookings } }).catch(w);
   await db.Schedule.destroy({ where: { id: cleanup.schedules } }).catch(w);
   await db.QuestionOption.destroy({ where: { question_id: cleanup.questions } }).catch(w);
   await db.Question.destroy({ where: { id: cleanup.questions } }).catch(w);

@@ -30,7 +30,7 @@ module.exports = (sequelize, DataTypes) => {
     { tableName: "queue_tickets" }
   );
   QueueTicket.associate = (models) => {
-    QueueTicket.belongsTo(models.Booking, { foreignKey: "bookingId", as: "booking" });
+    QueueTicket.belongsTo(models.Appointment, { foreignKey: "bookingId", as: "booking" });
     QueueTicket.belongsTo(models.Room, { foreignKey: "roomId", as: "room" });
     QueueTicket.belongsTo(models.User, { foreignKey: "doctorId", as: "doctor" });
     QueueTicket.belongsTo(models.Patient, { foreignKey: "patientProfileId", as: "profile" }); // cột đổi tên thành patient_id ở pha 4

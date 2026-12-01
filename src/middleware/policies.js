@@ -14,8 +14,8 @@ const TREATMENT_STATUSES = ["CONFIRMED", "FULFILLED"];
 let relationChecker = async (doctorId, patientId) => {
   const db = require("../models/index");
   const { Op } = require("sequelize");
-  const n = await db.Booking.count({
-    where: { doctorId, patientId, status: { [Op.in]: TREATMENT_STATUSES } },
+  const n = await db.Appointment.count({
+    where: { doctorId, bookedByUserId: patientId, status: { [Op.in]: TREATMENT_STATUSES } }, // patientId ở đây là id tài khoản bệnh nhân
   });
   return n > 0;
 };

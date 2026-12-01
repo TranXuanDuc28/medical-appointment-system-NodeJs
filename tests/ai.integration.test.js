@@ -111,7 +111,7 @@ const cleanup = async (ctx) => {
   const users = await db.User.findAll({ where: { email: { [db.Sequelize.Op.like]: "aitest-%" } }, attributes: ["id"], raw: true, paranoid: false });
   const uids = [...new Set([...created.users, ...users.map((u) => u.id)])];
   // Gồm cả vé còn sót từ lần chạy trước bị ngắt giữa chừng (theo phòng của lần này HOẶC theo lịch hẹn của user test)
-  const testBookings = uids.length ? await db.Booking.findAll({ where: { patientId: uids }, attributes: ["id"], raw: true }) : [];
+  const testBookings = uids.length ? await db.Appointment.findAll({ where: { bookedByUserId: uids }, attributes: ["id"], raw: true }) : [];
   const { Op } = db.Sequelize;
   const tickets = await db.QueueTicket.findAll({
     where: { [Op.or]: [{ roomId: created.rooms }, ...(testBookings.length ? [{ bookingId: testBookings.map((b) => b.id) }] : [])] },
@@ -125,7 +125,7 @@ const cleanup = async (ctx) => {
   }
   if (uids.length) {
     await db.SymptomIntake.destroy({ where: { userId: uids } });
-    await db.Booking.destroy({ where: { patientId: uids } });
+    await db.Appointment.destroy({ where: { bookedByUserId: uids } });
   }
   if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
   await db.Room.destroy({ where: { id: created.rooms } });

@@ -46,9 +46,9 @@ const prepareRemedyDataAndSaveHistory = async (data) => {
       prescription: data.prescription,
     });
     const booking = data.bookingId
-      ? await db.Booking.findOne({
+      ? await db.Appointment.findOne({
           where: { id: data.bookingId },
-          attributes: ["id", "patientProfileId"],
+          attributes: ["id", "patientId"],
           raw: true,
         })
       : null;
@@ -56,7 +56,7 @@ const prepareRemedyDataAndSaveHistory = async (data) => {
       description: medicalDescription,
       doctorId: data.doctorId,
       patientId: data.patientId,
-      patientProfileId: booking ? booking.patientProfileId : null,
+      patientProfileId: booking ? booking.patientId : null,
       document: pdfBase64,
     };
     const existing = data.bookingId
