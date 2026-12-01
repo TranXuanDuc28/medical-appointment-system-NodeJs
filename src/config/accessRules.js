@@ -80,6 +80,7 @@ module.exports = {
     ["GET", "/api/queue/walk-in/suggest", [P.QUEUE_WALKIN_CREATE, P.QUEUE_REBALANCE]],
     ["GET", "/api/queue/heatmap", [P.QUEUE_REBALANCE, P.ANALYTICS_READ]],
     ["GET", "/api/queue/triage", [P.QUEUE_EMERGENCY]],
+    ["GET", "/api/queue/billing/walk-in", [P.PAYMENT_READ]],
     ["GET", "/api/queue/stats", [P.ANALYTICS_READ, P.QUEUE_REBALANCE]],
     ["POST", "/api/queue/doctor/call-next", [P.QUEUE_CALL]],
     ["GET", "/api/queue/doctor/board", [P.QUEUE_CALL]],
@@ -90,6 +91,7 @@ module.exports = {
     ["POST", "/api/queue/tickets/:id/transfer", [P.QUEUE_REBALANCE]],
     ["POST", "/api/queue/tickets/:id/postpone", AUTH], // chủ vé hoặc queue:checkin
     ["POST", "/api/queue/tickets/:id/emergency", [P.QUEUE_EMERGENCY]],
+    ["POST", "/api/queue/tickets/:id/bill", [P.PAYMENT_CONFIRM]],
     ["POST", "/api/queue/tickets/:id/cancel", AUTH], // chủ vé hoặc queue:checkin
     ["GET", "/api/queue/my-tickets", AUTH],
     ["GET", "/api/queue/rooms/:roomId/display", [P.QUEUE_DISPLAY_READ, P.QUEUE_CALL, P.QUEUE_CHECKIN, P.QUEUE_REBALANCE]],
