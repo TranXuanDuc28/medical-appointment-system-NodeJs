@@ -79,6 +79,7 @@ module.exports = {
     ["POST", "/api/queue/walk-in", [P.QUEUE_WALKIN_CREATE]],
     ["GET", "/api/queue/walk-in/suggest", [P.QUEUE_WALKIN_CREATE, P.QUEUE_REBALANCE]],
     ["GET", "/api/queue/heatmap", [P.QUEUE_REBALANCE, P.ANALYTICS_READ]],
+    ["GET", "/api/queue/triage", [P.QUEUE_EMERGENCY]],
     ["GET", "/api/queue/stats", [P.ANALYTICS_READ, P.QUEUE_REBALANCE]],
     ["POST", "/api/queue/doctor/call-next", [P.QUEUE_CALL]],
     ["GET", "/api/queue/doctor/board", [P.QUEUE_CALL]],

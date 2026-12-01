@@ -385,3 +385,37 @@ test("walk-in: thiếu quyền, thiếu tên, bác sĩ không có lịch/phòng"
     await cleanup(ctx);
   }
 });
+
+test("danh sách phân loại (điều dưỡng): vé đang chờ nhóm theo phòng, khẩn cấp đứng đầu; lễ tân/bệnh nhân không xem được", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, nurse } = ctx;
+  const [d1, d2] = doctors;
+  try {
+    const a = await queue.createWalkIn({ doctorId: d1.id, name: "Bệnh Nhân A", actor: receptionist });
+    await sleep(5);
+    const b = await queue.createWalkIn({ doctorId: d1.id, name: "Bệnh Nhân B", actor: receptionist });
+    const c = await queue.createWalkIn({ doctorId: d2.id, name: "Bệnh Nhân C", actor: receptionist });
+    await queue.emergency({ ticketId: b.id, reason: "khó thở", actor: nurse });
+
+    const list = await queue.getTriageList({ actor: nurse });
+    const mine = list.rooms.filter((r) => [d1.room.id, d2.room.id].includes(r.room.id));
+    assert.equal(mine.length, 2, "2 phòng test đều có người chờ");
+    const r1 = mine.find((r) => r.room.id === d1.room.id);
+    assert.deepEqual(r1.tickets.map((t) => t.id), [b.id, a.id], "ca khẩn cấp đứng đầu phòng");
+    assert.equal(r1.tickets[0].priority, "EMERGENCY");
+    assert.equal(r1.tickets[0].patientName, "Bệnh Nhân B", "người phân loại thấy tên bệnh nhân");
+    assert.ok("aheadCount" in r1.tickets[1] && "estimatedWaitMin" in r1.tickets[1], "có ETA");
+    assert.equal(mine.find((r) => r.room.id === d2.room.id).tickets[0].id, c.id);
+    assert.ok(list.total >= 3);
+
+    // Chỉ vé ĐANG CHỜ: ca đã được gọi biến mất khỏi danh sách
+    await queue.callNext({ doctorId: d1.id, actor: d1.actor });
+    const after = (await queue.getTriageList({ actor: nurse })).rooms.find((r) => r.room.id === d1.room.id);
+    assert.deepEqual(after.tickets.map((t) => t.id), [a.id]);
+
+    await expectErr(queue.getTriageList({ actor: receptionist }), "FORBIDDEN");
+    await expectErr(queue.getTriageList({ actor: { id: 1, permissions: new Set(ctx.DEFAULT_ROLE_PERMISSIONS.R3) } }), "FORBIDDEN");
+  } finally {
+    await cleanup(ctx);
+  }
+});
