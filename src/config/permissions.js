@@ -139,7 +139,7 @@ const SYSTEM_ROLES = [
     code: "R5",
     name: "RECEPTIONIST",
     description: "Lễ tân",
-    permissions: [P.QUEUE_CHECKIN, P.QUEUE_WALKIN_CREATE, P.QUEUE_EMERGENCY, P.BOOKING_READ_ANY, P.BOOKING_CANCEL_ANY],
+    permissions: [P.QUEUE_CHECKIN, P.QUEUE_WALKIN_CREATE, P.BOOKING_READ_ANY, P.BOOKING_CANCEL_ANY],
   },
   {
     code: "R6",

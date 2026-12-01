@@ -61,6 +61,7 @@ const CONFIG = Object.freeze({
   POSTPONE_FALLBACK_MIN: 10, // nếu không có ai phía sau: dời thêm 10 phút
   GRACE_MIN: 15, // đến trễ quá 15 phút sau giờ hẹn => mất ưu tiên giờ hẹn, tính như người vãng lai
   ELDERLY_BONUS_MIN: 30, // người cao tuổi/trẻ nhỏ được xếp sớm hơn 30 phút (ưu tiên có giới hạn, không chặn người đã hẹn)
+  SELF_CHECKIN_EARLY_MIN: Math.max(0, Number(process.env.SELF_CHECKIN_EARLY_MIN) || 60), // bệnh nhân tự check-in được từ N phút trước giờ hẹn
   DEFAULT_DURATION_MIN: 15, // thời lượng khám mặc định khi chưa có dữ liệu
 });
 
@@ -116,10 +117,23 @@ const postponeSortAt = (waitingAfter, now = new Date()) => {
   return new Date(new Date(waitingAfter[idx].sortAt).getTime() + 1);
 };
 
+/**
+ * Bệnh nhân TỰ check-in (không phải nhân viên) chỉ được từ `earlyMin` phút trước giờ bắt đầu khung hẹn trở đi
+ * (không có giới hạn muộn: đến trễ đã được xử lý bằng GRACE_MIN). Chặn "giữ chỗ từ xa" khi chưa đến bệnh viện.
+ * Nhân viên (lễ tân/điều dưỡng) check-in tại quầy nên không bị giới hạn.
+ */
+const selfCheckInOpensAt = (slotStart, earlyMin = CONFIG.SELF_CHECKIN_EARLY_MIN) =>
+  slotStart ? new Date(new Date(slotStart).getTime() - earlyMin * MIN) : null;
+
+const canSelfCheckInNow = (slotStart, now = new Date(), earlyMin = CONFIG.SELF_CHECKIN_EARLY_MIN) => {
+  const opens = selfCheckInOpensAt(slotStart, earlyMin);
+  return !opens || now.getTime() >= opens.getTime();
+};
+
 /** "A-003" từ mã phòng + số thứ tự (tối đa 16 ký tự theo cột display_no). */
 const formatDisplayNo = (roomCode, seq) => `${String(roomCode).replace(/\s+/g, "").slice(0, 10)}-${String(seq).padStart(3, "0")}`;
 
 module.exports = {
   STATUS, EVENT, FROM, ACTIVE_STATUSES, CONFIG,
-  canTransition, QueueError, computeSortAt, compareTickets, postponeSortAt, formatDisplayNo,
+  canTransition, QueueError, selfCheckInOpensAt, canSelfCheckInNow, computeSortAt, compareTickets, postponeSortAt, formatDisplayNo,
 };

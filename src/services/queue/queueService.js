@@ -20,7 +20,7 @@ const queueAi = require("../ai/queueAi");
 const aiPredictions = require("../ai/aiPredictions");
 const {
   STATUS, EVENT, ACTIVE_STATUSES, CONFIG, QueueError,
-  canTransition, computeSortAt, compareTickets, postponeSortAt, formatDisplayNo,
+  canTransition, selfCheckInOpensAt, canSelfCheckInNow, computeSortAt, compareTickets, postponeSortAt, formatDisplayNo,
 } = require("./queueRules");
 
 const P = { CHECKIN: "queue:checkin", WALKIN: "queue:walkin:create", EMERGENCY: "queue:emergency", ANY_DOCTOR: "doctor-data:manage:any", ROOM: "room:manage", REBALANCE: "queue:rebalance" };
@@ -251,6 +251,12 @@ const checkIn = async ({ bookingId, actor }) =>
     const existing = await lockRow(db.QueueTicket, { bookingId: booking.id }, t);
     const now = new Date();
     const { shift, slotStart } = await slotInfo(booking.timeType, booking.workDate, t);
+    // Bệnh nhân tự check-in: chỉ khi sắp đến giờ hẹn (nhân viên tại quầy thì không giới hạn)
+    if (!has(actor, P.CHECKIN) && !canSelfCheckInNow(slotStart, now)) {
+      const opens = selfCheckInOpensAt(slotStart);
+      const hh = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Ho_Chi_Minh" }).format(opens);
+      throw new QueueError("TOO_EARLY", `Chưa đến giờ check-in. Bạn có thể tự check-in từ ${hh} (hoặc nhờ lễ tân khi đến quầy)`, 409);
+    }
     const priority = isPriorityAge(profile && profile.dateOfBirth) ? "ELDERLY" : "NORMAL";
     const sortAt = computeSortAt({ source: "BOOKED", slotStart, checkInAt: now, priority });
 
