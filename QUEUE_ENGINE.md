@@ -28,6 +28,8 @@ Mã nguồn: `src/services/queue/` (`queueRules.js` quy tắc thuần, `queueSer
 3. **Xin dời lượt**: nhường 2 người phía sau, tối đa 2 lần/vé (ca khẩn cấp không được dời).
 4. Bác sĩ "Gọi số tiếp theo" lấy người đứng đầu hàng **của chính mình**. Gọi số chỉ định thủ công cũng được (ghi `outOfOrder` vào nhật ký).
 
+**Check-in bằng mã vé.** `POST /api/queue/check-in` nhận `{ bookingId }` (QR `MAS:CHECKIN:<id>`) hoặc `{ code }` (mã 8 ký tự in trên lịch hẹn/email, không phân biệt hoa/thường). Nhân viên tra mọi lịch hẹn; bệnh nhân chỉ tra lịch hẹn của mình, mã của người khác trả `NOT_FOUND` giống mã không tồn tại (không dò được mã). Thiếu cả hai hoặc sai định dạng: `BAD_REQUEST` (400).
+
 **Cửa sổ tự check-in.** Bệnh nhân tự check-in (không phải nhân viên) chỉ được từ `SELF_CHECKIN_EARLY_MIN` phút (mặc định 60, đặt bằng biến môi trường cùng tên) trước giờ bắt đầu khung hẹn; sớm hơn trả `TOO_EARLY` (409) kèm giờ được phép. Không giới hạn muộn (đến trễ xử lý bằng ân hạn 15 phút). Lễ tân/điều dưỡng (`queue:checkin`) check-in tại quầy nên không bị giới hạn. Mục đích: chặn giữ chỗ từ xa khi chưa đến bệnh viện.
 
 **Khẩn cấp.** Quyền `queue:emergency` chỉ thuộc bác sĩ (R2) và điều dưỡng (R6) — người phân loại. Lễ tân (R5) không nâng được vé khẩn cấp và không đăng ký vãng lai ở mức khẩn cấp; migration `20261203000000-receptionist-no-emergency` gỡ quyền này khỏi DB đã seed trước đó. Lý do bắt buộc và được ghi vào `queue_events`.
