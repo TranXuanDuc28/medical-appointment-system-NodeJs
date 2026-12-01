@@ -21,31 +21,28 @@ const setup = async () => {
   const { todayDate } = require("../src/utils/dateKey");
   const today = todayDate();
 
-  const profiles = await db.DoctorProfile.findAll({ attributes: ["doctorId", "clinicId", "specialtyId"], raw: true, limit: 2, order: [["doctorId", "ASC"]] });
-  assert.ok(profiles.length >= 2, "cần ít nhất 2 bác sĩ có hồ sơ trong DB");
-  const undo = { profiles: profiles.map((p) => ({ ...p })), schedules: [], created: [], rooms: [], specialtyId: null, users: [] };
+  // Bác sĩ RIÊNG của bài test (không sửa hồ sơ/lịch/phòng của bác sĩ demo, và không bị lịch sử khám của họ làm lệch ước tính chờ)
+  const base = await db.DoctorProfile.findOne({ attributes: ["clinicId", "priceId", "provinceId", "paymentId"], raw: true, order: [["doctorId", "ASC"]] });
+  assert.ok(base, "cần ít nhất 1 bác sĩ có hồ sơ trong DB để lấy phòng khám/mã giá");
+  const undo = { schedules: [], created: [], rooms: [], specialtyId: null, users: [] };
 
   const specialty = await db.Specialty.create({ sortOrder: 0, isActive: true });
   undo.specialtyId = specialty.id;
-  const clinicId = profiles[0].clinicId;
+  const clinicId = base.clinicId;
 
   const doctors = [];
-  for (const [i, p] of profiles.entries()) {
-    await db.DoctorProfile.update({ specialtyId: specialty.id, clinicId }, { where: { doctorId: p.doctorId } });
+  for (let i = 0; i < 2; i++) {
+    const user = await db.User.create({ email: `qtest-perf${i}-${Date.now()}@example.com`, firstName: "BS", lastName: `Bal${i}`, roleId: "R2", isActive: true, tokenVersion: 0 });
+    undo.users.push(user.id);
+    await db.DoctorProfile.create({ doctorId: user.id, clinicId, specialtyId: specialty.id, priceId: base.priceId, provinceId: base.provinceId, paymentId: base.paymentId });
     const room = await db.Room.create({ clinicId, specialtyId: specialty.id, code: `QB${i}${Date.now() % 100000}`, name: `Phòng QB ${i}`, isActive: true });
     undo.rooms.push(room.id);
     // đủ lịch hôm nay cho cả 2 ca, gán phòng tạm
     for (const tc of ["T1", "T2", "T3", "T5", "T6"]) {
-      const [row, made] = await db.Schedule.findOrCreate({
-        where: { doctorId: p.doctorId, workDate: today, timeType: tc }, defaults: { maxNumber: 5, currentNumber: 0, status: "available", roomId: room.id }, raw: false,
-      });
-      if (made) undo.created.push(row.id);
-      else {
-        undo.schedules.push({ id: row.id, roomId: row.roomId, status: row.status });
-        await row.update({ roomId: room.id, status: row.status === "closed" ? "available" : row.status });
-      }
+      const row = await db.Schedule.create({ doctorId: user.id, workDate: today, timeType: tc, maxNumber: 5, currentNumber: 0, status: "available", roomId: room.id });
+      undo.created.push(row.id);
     }
-    doctors.push({ id: Number(p.doctorId), room });
+    doctors.push({ id: Number(user.id), room });
   }
   const mkStaff = async (role, tag) => {
     const u = await db.User.create({ email: `qtest-${tag}-${Date.now()}@example.com`, firstName: "Q", lastName: tag, roleId: role, isActive: true, tokenVersion: 0 });
@@ -62,11 +59,9 @@ const teardown = async (ctx) => {
   if (tickets.length) await db.QueueEvent.destroy({ where: { ticketId: tickets.map((t) => t.id) } });
   await db.QueueTicket.destroy({ where: { roomId: undo.rooms } });
   if (undo.created.length) await db.Schedule.destroy({ where: { id: undo.created } });
-  for (const s of undo.schedules) await db.Schedule.update({ roomId: s.roomId, status: s.status }, { where: { id: s.id } });
   await db.Room.destroy({ where: { id: undo.rooms } });
-  for (const p of undo.profiles) await db.DoctorProfile.update({ specialtyId: p.specialtyId, clinicId: p.clinicId }, { where: { doctorId: p.doctorId } });
-  await db.Specialty.destroy({ where: { id: undo.specialtyId } });
   if (undo.users.length) await db.User.destroy({ where: { id: undo.users }, force: true });
+  await db.Specialty.destroy({ where: { id: undo.specialtyId } });
 };
 
 
