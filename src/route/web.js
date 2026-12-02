@@ -14,6 +14,7 @@ import handbookController from "../controllers/handbookController";
 import questionController from "../controllers/questionController";
 import { cacheMiddleware, invalidateCache } from "../utils/redis";
 import rbacController from "../controllers/rbacController";
+import settingsController from "../controllers/settingsController";
 import queueController from "../controllers/queueController";
 import aiController from "../controllers/aiController";
 import notificationController from "../controllers/notificationController";
@@ -118,6 +119,8 @@ let initWebRoutes = (app) => {
   router.put("/api/queue/rooms/:id", queueController.updateRoom);
   router.put("/api/queue/assign-room", queueController.assignRoom);
   // RBAC & audit (quyền kiểm bởi accessControl theo accessRules)
+  router.get("/api/settings", settingsController.list);
+  router.put("/api/settings", settingsController.update);
   router.get("/api/rbac/me", rbacController.me);
   router.get("/api/rbac/roles", rbacController.listRoles);
   router.post("/api/rbac/roles", rbacController.createRole);

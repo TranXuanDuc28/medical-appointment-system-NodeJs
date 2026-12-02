@@ -25,6 +25,7 @@ import { syncRbac } from "./services/rbacService";
 import { purgeExpired } from "./services/tokenService";
 import { startReminderScheduler } from "./services/reminderScheduler";
 import { startAutoNoShow } from "./services/queue/autoNoShowScheduler";
+import { start as startSettings } from "./services/settingsService";
 
 let app = express();
 
@@ -72,6 +73,7 @@ connectDB().then(async () => {
     purgeExpired().catch(() => {});
     setInterval(() => purgeExpired().catch(() => {}), 24 * 3600 * 1000).unref();
     startReminderScheduler().catch((e) => console.error("❌ Không khởi động được nhắc hẹn:", e.message));
+    await startSettings(); // nạp cấu hình vận hành (app_settings) trước khi nhận việc
     startAutoNoShow();
   } catch (e) {
     console.error(

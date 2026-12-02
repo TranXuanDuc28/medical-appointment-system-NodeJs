@@ -34,18 +34,17 @@ test("levelOf: GREEN < yellow <= YELLOW < red <= RED; không xác định => nul
   assert.equal(analytics.levelOf(NaN, t), null);
 });
 
-test("thresholds: lấy từ env, đỏ luôn lớn hơn vàng; giá trị sai thì dùng mặc định", () => {
+test("thresholds: mặc định từ env lúc nạp, đổi được qua CONFIG (app_settings), đỏ luôn lớn hơn vàng", () => {
+  const rules = require("../src/services/queue/queueRules");
   assert.deepEqual(analytics.thresholds(), { yellow: 5, red: 10 });
-  const keep = [process.env.HEATMAP_YELLOW_MIN, process.env.HEATMAP_RED_MIN];
+  const keep = { y: rules.CONFIG.HEATMAP_YELLOW_MIN, r: rules.CONFIG.HEATMAP_RED_MIN };
   try {
-    process.env.HEATMAP_YELLOW_MIN = "abc";
-    process.env.HEATMAP_RED_MIN = "-1";
-    assert.deepEqual(analytics.thresholds(), { yellow: 15, red: 30 });
-    process.env.HEATMAP_YELLOW_MIN = "20";
-    process.env.HEATMAP_RED_MIN = "10"; // đỏ <= vàng: không hợp lệ
+    rules.applyConfig({ HEATMAP_YELLOW_MIN: 20, HEATMAP_RED_MIN: 50 });
+    assert.deepEqual(analytics.thresholds(), { yellow: 20, red: 50 });
+    rules.applyConfig({ HEATMAP_YELLOW_MIN: 20, HEATMAP_RED_MIN: 10 }); // đỏ <= vàng: không hợp lệ -> tự suy ra
     assert.deepEqual(analytics.thresholds(), { yellow: 20, red: 40 });
   } finally {
-    [process.env.HEATMAP_YELLOW_MIN, process.env.HEATMAP_RED_MIN] = keep;
+    rules.applyConfig({ HEATMAP_YELLOW_MIN: keep.y, HEATMAP_RED_MIN: keep.r });
   }
 });
 
