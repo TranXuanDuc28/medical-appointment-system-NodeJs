@@ -19,6 +19,7 @@ const { projectWalkInWait, rankCandidates } = require("./queueBalance");
 const queueAi = require("../ai/queueAi");
 const aiPredictions = require("../ai/aiPredictions");
 const billing = require("../billingService");
+const encounterService = require("../encounterService");
 const {
   STATUS, EVENT, ACTIVE_STATUSES, CONFIG, QueueError,
   canTransition, selfCheckInOpensAt, canSelfCheckInNow, computeSortAt, compareTickets, postponeSortAt, formatDisplayNo,
@@ -570,7 +571,11 @@ const startTicket = ({ ticketId, actor }) =>
     return { ticket };
   }, { event: EVENT.START });
 
-const finishTicket = ({ ticketId, actor }) =>
+/**
+ * Hoàn thành ca khám. Có thể kèm bệnh án `encounter` = { exam: {diagnosis, clinicalExam, detailExam, conclusion, advice, allergy}, prescription: [...], examFee }:
+ * khi đó bệnh án, các dòng thuốc và hoá đơn (tiền khám + tiền thuốc) được ghi cùng giao dịch với việc hoàn thành.
+ */
+const finishTicket = ({ ticketId, actor, encounter }) =>
   run(async (t) => {
     const ticket = await lockTicket(ticketId, t);
     assertDoctorOf(ticket, actor);
@@ -580,7 +585,14 @@ const finishTicket = ({ ticketId, actor }) =>
     await ticket.update({ status: STATUS.COMPLETED, finishedAt }, { transaction: t });
     await logEvent(ticket.id, EVENT.FINISH, actor, { durationMin }, t);
     // Hoàn thành lượt khám: lập hoá đơn UNPAID (tiền khám theo giá của bác sĩ) và đóng lịch hẹn ở trạng thái FULFILLED — cùng một giao dịch
-    await billing.createInvoice({ visitId: ticket.id, doctorId: ticket.doctorId }, t);
+    let examFee;
+    if (encounter && encounter.examFee !== undefined && encounter.examFee !== null && encounter.examFee !== "") {
+      examFee = Number(encounter.examFee);
+      if (!Number.isInteger(examFee) || examFee < 0 || examFee > 1e9) throw new QueueError("BAD_REQUEST", "Tiền khám phải là số nguyên không âm", 400);
+    }
+    const lines = encounter ? encounterService.toLines(encounter.prescription) : [];
+    await billing.createInvoice({ visitId: ticket.id, doctorId: ticket.doctorId, examFee, medicines: lines.map((l) => ({ description: l.name, quantity: l.quantity, unitPrice: l.unitPrice })) }, t);
+    if (encounter) await encounterService.saveEncounter({ visitId: ticket.id, doctorId: ticket.doctorId, exam: encounter.exam || {}, prescription: encounter.prescription || [] }, t);
     if (ticket.bookingId) await db.Appointment.update({ status: "FULFILLED" }, { where: { id: ticket.bookingId, status: "CONFIRMED" }, transaction: t });
     return { ticket };
   }, { event: EVENT.FINISH });

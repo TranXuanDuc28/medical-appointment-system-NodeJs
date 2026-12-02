@@ -39,7 +39,6 @@ module.exports = (sequelize, DataTypes) => {
     Appointment.belongsTo(models.Patient, { foreignKey: "patientId", as: "patient" });
     Appointment.belongsTo(models.AllCode, { foreignKey: "timeType", as: "timeTypeDataPatient", ...ref });
     Appointment.belongsTo(models.DoctorProfile, { foreignKey: "doctorId", targetKey: "doctorId", as: "doctorInforData", constraints: false });
-    Appointment.hasOne(models.MedicalRecord, { foreignKey: "bookingId", as: "medicalRecord" });
   };
   return Appointment;
 };

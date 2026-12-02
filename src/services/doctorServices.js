@@ -11,6 +11,7 @@ const { getTokens } = require("./deviceTokenService");
 const { msToDate, dateToMs } = require("../utils/dateKey");
 const { STATUS: AP, LEGACY_LABELS } = require("../utils/appointmentStatus");
 const billing = require("./billingService");
+const encounterService = require("./encounterService");
 const queueEngine = require("./queue/queueService");
 const { bookingOf, scheduleOf } = require("../utils/legacyShapes");
 const {
@@ -527,9 +528,7 @@ let sendRemedyService = async (data) => {
   // 1. Tính toán chi phí
   const defaultPrice = entry ? await priceNumber(entry.profile.priceId) : null;
   const examinationFee = Number(data.examinationPrice || defaultPrice || 300000);
-  const lines = (data.prescription || [])
-    .filter((m) => m && (m.name || m.label))
-    .map((m) => ({ description: String(m.name || m.label), quantity: Math.max(1, Math.floor(Number(m.quantity) || 1)), unitPrice: Math.round(Number(m.price) || (Number(m.total) || 0) / Math.max(1, Number(m.quantity) || 1)) }));
+  const lines = encounterService.toLines(data.prescription).map((l) => ({ description: l.name, quantity: l.quantity, unitPrice: l.unitPrice }));
   let medicineFee = lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
   if (lines.length === 0 && Number(data.medicinePrice) > 0) { // chỉ có tổng tiền thuốc, không có chi tiết
     lines.push({ description: "Thuốc", quantity: 1, unitPrice: Math.round(Number(data.medicinePrice)) });
@@ -550,6 +549,12 @@ let sendRemedyService = async (data) => {
     if (inv.status !== "UNPAID") return null;
     await billing.setExamFee(inv.id, examinationFee, t);
     await billing.setMedicines(inv.id, lines, t);
+    // Bệnh án có cấu trúc lưu ngay (không chờ job PDF/email): chẩn đoán + từng dòng thuốc; job chỉ gắn thêm tài liệu PDF
+    const ex = data.examInfo || {};
+    await encounterService.saveEncounter({
+      visitId: visit.id, doctorId: appointment.doctorId, prescription: data.prescription,
+      exam: { diagnosis: ex.diagnosis, clinicalExam: ex.clinicalExam, detailExam: ex.detailExam, conclusion: ex.conclusion, advice: ex.advice, allergy: ex.allergy },
+    }, t);
     return inv;
   });
   if (!invoice) return { errCode: 2, errMessage: "Appointment not found or already processed" };

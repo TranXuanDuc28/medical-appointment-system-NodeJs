@@ -41,7 +41,7 @@ const stats = handle(async (req) =>
 const callNext = handle(async (req) => queue.callNext({ doctorId: (req.body || {}).doctorId, actor: actorOf(req) }));
 const call = handle(async (req) => queue.callTicket({ ticketId: idOf(req), actor: actorOf(req) }));
 const start = handle(async (req) => queue.startTicket({ ticketId: idOf(req), actor: actorOf(req) }));
-const finish = handle(async (req) => queue.finishTicket({ ticketId: idOf(req), actor: actorOf(req) }));
+const finish = handle(async (req) => queue.finishTicket({ ticketId: idOf(req), actor: actorOf(req), encounter: req.body && typeof req.body.encounter === "object" ? req.body.encounter : undefined }));
 const noShow = handle(async (req) => queue.markNoShow({ ticketId: idOf(req), actor: actorOf(req) }));
 const postpone = handle(async (req) => queue.postpone({ ticketId: idOf(req), actor: actorOf(req) }));
 const transfer = handle(async (req) => {

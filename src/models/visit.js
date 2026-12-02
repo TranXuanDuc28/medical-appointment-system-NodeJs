@@ -42,6 +42,7 @@ module.exports = (sequelize, DataTypes) => {
     Visit.hasMany(models.QueueEvent, { foreignKey: "ticketId", as: "events" });
     Visit.hasMany(models.VisitCall, { foreignKey: "visitId", as: "calls" });
     Visit.hasOne(models.Invoice, { foreignKey: "visitId", as: "invoice" });
+    Visit.hasOne(models.Encounter, { foreignKey: "visitId", as: "encounter" });
   };
   return Visit;
 };

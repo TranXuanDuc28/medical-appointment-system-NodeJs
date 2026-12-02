@@ -233,3 +233,24 @@ Migration `20261210000000-invoices` (hoàn tác được). Pha 5b (đơn thuốc
 - **Đính chính:** ở nhật ký pha 4 ghi "4b: 26/26 khớp". Khi làm pha 5a phát hiện `verify-data.js` từng **bỏ qua âm thầm** các chỉ số không tính được ở schema hiện tại (kiểm chứng rỗng). Đã sửa (thiếu chỉ số = lỗi) và chạy lại pha 4b trên dữ liệu mẫu: 29/29 khớp thật. Kết luận pha 4 không đổi nhưng con số 26/26 lúc đó chưa được kiểm chứng đúng nghĩa.
 - Bài học: hoá đơn tham chiếu lượt khám kiểu RESTRICT nên mọi bước dọn dữ liệu (test, `demo-reset`) phải xoá giao dịch → dòng → hoá đơn trước lượt khám (`devPurge.dropInvoicesOfVisits`). Lưu ý đã chạy nhầm lệnh migrate vào CSDL diễn tập `webhealthcare_v2` (cổng 3306, mặc định của `.env`) thay vì demo `clinic_queue` (cổng 3307): vô hại vì đó là CSDL dùng để diễn tập; sau đó chạy lại đúng CSDL demo.
 - `scripts/legacy-fixture.js` (sinh dữ liệu mẫu v2) và `scripts/smoke-doctor.js` (chạy tay) vẫn dùng mô hình cũ, không cập nhật (đã hỏng từ trước pha này).
+
+### Pha 5b — bệnh án có cấu trúc (XONG 02/12)
+Migration `20261211000000-encounters` (hoàn tác được).
+
+**Mô hình:** `encounters` (mỗi lượt khám tối đa một bệnh án: chẩn đoán, khám lâm sàng, khám chi tiết, kết luận, lời dặn, dị ứng, PDF đơn thuốc) và `prescription_items` (tên, số lượng, đơn giá, liều dùng, cách dùng; `medicine_id` tham chiếu danh mục khi có, tên luôn được chụp lại). `medical_records` đổi tên `legacy_medical_records` (lưu trữ, bỏ ở pha 6). Mô tả JSON không còn là nguồn dữ liệu.
+
+**Di chuyển dữ liệu:** bệnh án gắn lịch hẹn → gắn lượt khám của lịch hẹn đó (chưa có thì tạo lượt khám lịch sử COMPLETED như pha 5a); đơn thuốc trong JSON → từng dòng. Bệnh án **không gắn lịch hẹn nào** (lịch hẹn đã bị xoá) không có lượt khám để gắn nên ở lại `legacy_medical_records`; API lịch sử khám vẫn trả chúng. JSON hỏng được bỏ qua phần đơn thuốc nhưng không làm hỏng việc di chuyển.
+
+**Hành vi:**
+- Hoàn thành ca khám nhận thêm `encounter` { exam, prescription, examFee }: bệnh án, dòng thuốc và hoá đơn (tiền khám + tiền thuốc) ghi **cùng một giao dịch**; dữ liệu sai thì không ghi gì và ca vẫn đang khám. Màn bác sĩ có hộp thoại "Hoàn thành ca khám" (chẩn đoán, đơn thuốc nhiều dòng, tiền khám tuỳ chọn).
+- Luồng kê đơn cũ (`sendRemedyService`) lưu bệnh án có cấu trúc ngay, đồng bộ; job PDF/email chỉ gắn thêm tài liệu và không ghi đè PDF đã có khi tạo PDF lỗi.
+- `getPatientHistory` giữ nguyên hình dạng cũ (mô tả JSON dựng lại từ cột + dòng thuốc, `files` = PDF).
+- Hộp thoại mới **không** tạo PDF/email đơn thuốc (chỉ luồng kê đơn cũ ở Quản lý bệnh nhân làm việc đó) — để pha sau nếu cần.
+
+**Diễn tập & kiểm chứng**
+- Dữ liệu mẫu `fixture-v2` (5 bệnh án thật, 563.000đ thuốc) chạy qua toàn bộ migration; rồi thêm ca biên: 2 bệnh án của lịch hẹn chưa có lượt khám, 1 bệnh án mồ côi, 1 JSON hỏng. Lên/xuống/lên: `medical_records` 9, `prescription_lines` 8, `prescription_amount` 593.000 khớp ở mọi bước; chỉ `visits_*` tăng đúng **+2 lượt khám lịch sử** như thiết kế. Lỗi tìm được nhờ ca biên: `down` dựng lại `medical_records` thiếu DEFAULT thời gian (đã sửa).
+- Lần diễn tập đầu trên `webhealthcare_v2` hoá ra **rỗng** (kiểm chứng vô nghĩa) — đã làm lại trên CSDL nháp `fixture_5b` nạp từ `fixture-v2.sql`.
+- CSDL demo thật chỉ có 0 bệnh án nên di chuyển ở đó chỉ chứng minh migration chạy được; độ đúng của dữ liệu dựa vào lần diễn tập trên dữ liệu mẫu. 31/31 chỉ số khớp.
+- `RUN_DB_TESTS=1 npm test`: 130/131. Test duy nhất lỗi (`getHeatmap`, analytics) **phụ thuộc giờ trong ngày**, không do pha này: dữ liệu demo có lịch hẹn khung T2 hôm nay; khi khung đã bắt đầu mà chưa check-in, hệ thống cộng 3 phút "dự kiến đến" nên phòng trống không còn waitMin = 0. Hủy lịch demo hôm nay rồi chạy lại: 7/7 đạt. Cần sửa test cho độc lập với giờ (việc riêng).
+- E2E API 120 đạt, trình duyệt 70 đạt (E2E trình duyệt nay đi qua hộp thoại hoàn thành ca khám).
+- Test mới: hoàn thành kèm bệnh án (ghi cùng giao dịch, từ chối dữ liệu sai, lưu lại không trùng, giữ PDF, ràng buộc CSDL) và lịch sử khám (dạng cũ + bệnh án cũ không gắn lịch hẹn).
