@@ -152,7 +152,7 @@ let getDetailHandBookById = async (id, lang) => {
   const data = {
     id: handbook.id,
     image: imageOut(handbook.image),
-    authors: parseJsonList(handbook.authors, ["BookingCare Team"]),
+    authors: parseJsonList(handbook.authors, ["Life Care Team"]),
     reviewers: parseJsonList(handbook.reviewers, []),
     published: handbook.published,
     updated: handbook.updated,
