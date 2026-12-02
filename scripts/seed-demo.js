@@ -84,7 +84,7 @@ const dayStr = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDate
       for (let d = 0; d < 7; d++) {
         for (const tc of SLOTS) {
           const where = { doctorId, workDate: dayStr(d), timeType: tc };
-          const [s, made] = await db.Schedule.findOrCreate({ where, defaults: { maxNumber: 10, currentNumber: 0, status: "available", roomId: room.id }, raw: false });
+          const [s, made] = await db.Schedule.findOrCreate({ where, defaults: { maxNumber: 10, roomId: room.id }, raw: false });
           if (!made && !s.roomId) await s.update({ roomId: room.id });
         }
       }
@@ -108,6 +108,12 @@ const dayStr = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDate
     }
 
     // Lịch hẹn đã xác nhận hôm nay (để thử check-in): bệnh nhân 1 -> BS nội, bệnh nhân 2 -> BS tim mạch
+    // Mã lịch hẹn demo không chứa ngày và là UNIQUE: lịch demo của hôm trước (cùng bệnh nhân + khung giờ) làm seed sang ngày mới
+    // vỡ "uq_appointments_code must be unique". Đổi mã các lịch demo cũ thành DEMO…_MMDD (giữ nguyên dữ liệu, chỉ nhường mã).
+    await db.sequelize.query(
+      "UPDATE appointments SET code = CONCAT(code, '_', DATE_FORMAT(work_date, '%m%d')) WHERE code LIKE 'DEMO%' AND code NOT LIKE '%\\_%' AND work_date < ?",
+      { replacements: [today] }
+    );
     const mkBooking = async (email, doc, timeType) => {
       const patientId = ids[email];
       const exists = await db.Appointment.findOne({ where: { bookedByUserId: patientId, workDate: today }, raw: true }); // đã có lịch hôm nay thì thôi (chạy lại không nhân đôi)
@@ -128,7 +134,7 @@ const dayStr = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDate
     console.log(`✅ Seed demo xong (mật khẩu chung: ${PASSWORD})`);
     for (const a of out.accounts) console.log(`   ${a.email.padEnd(24)} ${a.role}${a.extra ? "  " + a.extra : ""}`);
   } catch (e) {
-    console.error("❌ Seed demo lỗi:", e.message);
+    console.error("❌ Seed demo lỗi:", e.message); if (e && e.errors) console.error(e.errors.map((x) => `${x.message} [${x.path}=${x.value}]`).join("; "));
     process.exitCode = 1;
   } finally {
     await db.sequelize.close();
