@@ -1,6 +1,4 @@
 "use strict";
-const { legacyCodeOf, legacyStatus, LEGACY_LABELS } = require("../utils/appointmentStatus");
-
 module.exports = (sequelize, DataTypes) => {
   const Appointment = sequelize.define(
     "Appointment",
@@ -12,16 +10,6 @@ module.exports = (sequelize, DataTypes) => {
       bookedByUserId: { type: DataTypes.BIGINT.UNSIGNED, field: "booked_by_user_id" }, // tài khoản đặt lịch
       patientId: { type: DataTypes.BIGINT.UNSIGNED, field: "patient_id" }, // người được khám (bảng patients)
       status: DataTypes.ENUM("HELD", "CONFIRMED", "FULFILLED", "CANCELLED", "EXPIRED", "NO_SHOW"),
-      // Tương thích với code/giao diện cũ (bỏ cùng lớp legacy* ở pha 6): mã S suy ra từ status (FULFILLED = S3)
-      statusId: {
-        type: DataTypes.VIRTUAL,
-        get() { return legacyCodeOf({ status: this.getDataValue("status") }); },
-        set(code) { this.setDataValue("status", legacyStatus(code)); },
-      },
-      statusDataPatient: {
-        type: DataTypes.VIRTUAL,
-        get() { return LEGACY_LABELS[legacyCodeOf({ status: this.getDataValue("status") })] || null; },
-      },
       source: DataTypes.ENUM("ONLINE", "WALK_IN"),
       symptoms: DataTypes.TEXT,
       confirmTokenHash: DataTypes.STRING(64),

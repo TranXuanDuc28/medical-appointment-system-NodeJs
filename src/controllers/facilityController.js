@@ -1,6 +1,6 @@
 import db from '../models/index';
 import { Op } from 'sequelize';
-import { sendError, jsonText, plainFacility } from '../utils/legacyMisc';
+import { sendError, jsonText, plainFacility } from '../utils/apiHelpers';
 
 let getAllFacilities = async (req, res) => {
     try {

@@ -334,3 +334,28 @@ Không đổi mô hình dữ liệu; chỉ đồng bộ tài liệu/công cụ v
 - Hai dòng log console cũ đã truy ra: 404 `check-in` là phép thử âm tính cố ý; 400 phía bệnh nhân là nút đăng nhập Google (`accounts.google.com`), bên ngoài hệ thống. Trang `/hospital` thỉnh thoảng ghi 400 của `socket.io` polling khi chuyển trang (phiên cũ bị đóng), vô hại.
 
 **Còn lại / không làm:** `scripts/migrate-v1-to-v2.js` (nhập dữ liệu v1) vẫn ghi `clinics`; script này chỉ đúng với schema v2 gốc và đã lệch từ các pha trước. 6c (bỏ lớp tương thích S1–S6, `bookingData`, `legacy*`) chưa làm.
+
+### Pha 6c — bỏ mã trạng thái cũ và hình dạng API cũ (XONG một phần, 02/12)
+Pha 6 gốc ghi "xoá `legacy*`, dọn API". Khi xem xét, các tệp `legacy*` gồm hai loại khác nhau; chỉ loại thứ nhất là *lớp tương thích* thật:
+1. **Mã trạng thái S1–S6 và hình dạng `bookingData` (làm xong).** Chúng mô tả mô hình cũ (trạng thái thu tiền nằm trên lịch hẹn; hoá đơn là chuỗi JSON).
+2. **Hình dạng JSON của nội dung** (`Doctor_Infor`, `Markdown`, lịch trực…): là *hợp đồng API* mà hàng chục màn hình bệnh nhân/bác sĩ/quản trị đang dùng; nguồn dữ liệu đã là mô hình v3. **Giữ lại, đổi tên cho đúng bản chất** (không còn tên `legacy*`), không viết lại.
+
+**Đã làm**
+- Bỏ `statusId`/`statusDataPatient` (thuộc tính ảo) khỏi `Appointment`, bỏ `LEGACY_LABELS`/`legacyCodeOf`/`legacyStatus`. Mọi nơi dùng `status` chữ (HELD/CONFIRMED/FULFILLED/CANCELLED/EXPIRED/NO_SHOW). Sự kiện socket `BOOKING_CONFIRMED` trả `status: "HELD"` thay `statusId: "S1"`.
+- API danh sách lịch hẹn (`/api/get-list-patient-for-doctor`): bác sĩ thấy `status` chữ; thu ngân thấy `invoice` = `{ id, status (UNPAID/PAID/VOID), total, examinationFee, medicineFee, medicinesCount, paymentMethod, cashier, paidAt, note, issuedAt }` — **số tiền là SỐ**, thời điểm là mili giây — thay `bookingData` (chuỗi, kèm trường sai chính tả `totalPrire`) và `statusId` S5/S6.
+- API lịch của bệnh nhân: `status` là nhãn tiếng Việt theo `status` thật (thêm `statusCode`); hết "Lịch hẹn mới" cho cả lịch chờ xác nhận.
+- Migration `20261215000000-drop-status-codes` (hoàn tác được): xoá 6 dòng `reference_codes` type `STATUS` (không còn khoá ngoại nào trỏ tới); bỏ khỏi seeder.
+- Đổi tên: `legacyShapes`→`contentShapes`, `legacyDoctor`→`doctorShapes`, `legacyMisc`→`apiHelpers`, `legacyContent`→`contentHelpers`; `legacyDoctorInfor`→`doctorInforShape`, `legacyMarkdown`→`markdownShape`, `legacyMedicine`→`medicineShape`, `legacyBooking`→`appointmentRow`; chú thích đầu tệp viết lại cho đúng.
+- Frontend: màn thu ngân (`ManagePaymentPatient`, `PaymentModal`, `ReceiptModal`) đọc `invoice` (lọc UNPAID/PAID, bỏ nhãn "(S5)/(S6)", bỏ đoán số tiền từ chuỗi); màn bác sĩ (`ManagePatient`) dùng `status`.
+- Dữ liệu demo: `seed-demo` thiếu bản dịch hồ sơ bác sĩ (vi/en), nên các API nối bắt buộc với bản dịch (trang chủ "bác sĩ nổi bật", danh sách lịch của bác sĩ) **không thấy bác sĩ demo**; đã bổ sung.
+
+**Kiểm chứng**
+- Diễn tập trên CSDL thử: lên → 39/39 chỉ số khớp; xuống → 6 dòng STATUS về lại; lên lại. CSDL demo thật: sao lưu `clinic_queue-truoc-pha6c.sql`, 39/39 khớp.
+- `RUN_DB_TESTS=1 npm test`: 139/139 (các test `legacy.flow`, `payment.security`, `reminder` chuyển sang `status` chữ và kiểm `invoice`; thêm khẳng định không còn `statusId`/`bookingData`).
+- E2E (image dựng lại từ nhánh): API 140 đạt (+3: tạo ca thật — vé lịch hẹn khám xong → lịch FULFILLED, hoá đơn UNPAID 250.000 là số — rồi đọc lại qua danh sách bác sĩ và thu ngân), giao diện 82 đạt (+4), 0 lỗi, 0 bỏ qua.
+
+**Chưa làm / giới hạn thật**
+- **Màn thu ngân theo lịch hẹn vẫn là màn riêng** (`/system/manage-payment`, thanh toán qua socket `SEND_PAYMENT` và PayOS theo `bookingId`) cạnh màn thu tiền hợp nhất (`/system/walk-in-billing`, `/api/billing/*`). Chỉ đổi dữ liệu nó đọc; gộp hai màn thành một là việc viết lại giao diện lớn, để ngoài phạm vi.
+- E2E giao diện kiểm màn thu ngân/bác sĩ *mở được, lọc hoạt động, không còn nhãn S5/S6*, nhưng **không có dòng dữ liệu thật hiển thị trên bảng thu ngân** (đã kiểm hình dạng dữ liệu ở E2E API). Hiển thị tiền/hình thức trên từng dòng chưa có test tự động.
+- Tên trường cũ vẫn còn trong hợp đồng API: `patientId` của danh sách lịch hẹn = id **tài khoản đặt lịch** (người được khám là `patientProfileId`), alias `patientData` = tài khoản đặt lịch, `timeTypeDataPatient`… Đổi chúng chạm luồng kê đơn/gửi hoá đơn của bác sĩ nên chưa làm.
+- `scripts/smoke-doctor.js`, `smoke-misc.js`, `legacy-fixture.js` vẫn dùng `statusId` (đã lệch từ trước; xem pha 7).

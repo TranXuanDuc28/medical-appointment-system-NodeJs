@@ -1,6 +1,6 @@
 # Cơ sở dữ liệu v3 (sinh tự động từ schema thật)
 
-> Tệp này do `scripts/gen-schema-doc.js` sinh từ `information_schema` của CSDL `clinic_queue` sau 14 migration (mới nhất: `20261214000000-hospital.js`). **Đừng sửa tay**; chạy lại script sau mỗi migration. Lý do thiết kế xem `THIET_KE_V3.md`.
+> Tệp này do `scripts/gen-schema-doc.js` sinh từ `information_schema` của CSDL `clinic_queue` sau 15 migration (mới nhất: `20261215000000-drop-status-codes.js`). **Đừng sửa tay**; chạy lại script sau mỗi migration. Lý do thiết kế xem `THIET_KE_V3.md`.
 
 - Số bảng: **50** (không tính `SequelizeMeta`); khoá ngoại: **67**; ràng buộc CHECK: **31**.
 - Tên cột trong CSDL là snake_case; mã nguồn JS giữ tên cũ (ticket, timeType, bookingId…) qua ánh xạ `field` của Sequelize.
@@ -1023,3 +1023,4 @@ erDiagram
 - `20261212000000-slots.js`
 - `20261213000000-app-settings.js`
 - `20261214000000-hospital.js`
+- `20261215000000-drop-status-codes.js`

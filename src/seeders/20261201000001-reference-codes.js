@@ -49,14 +49,6 @@ const ROWS = [
   ["ROLE", "R7", "Coordinator", "Điều phối viên"],
   ["ROLE", "R8", "Display device", "Thiết bị màn hình TV"],
 
-  // Trạng thái lịch hẹn
-  ["STATUS", "S1", "New", "Lịch hẹn mới"],
-  ["STATUS", "S2", "Confirmed", "Đã xác nhận"],
-  ["STATUS", "S3", "Done", "Đã khám xong"],
-  ["STATUS", "S4", "Cancel", "Đã hủy"],
-  ["STATUS", "S5", "Paid", "Đã thanh toán"],
-  ["STATUS", "S6", "UnPaid", "Chưa thanh toán"],
-
   // Khung giờ khám: meta.start/end là giờ thật, dùng cho hàng đợi và tính ETA
   ["TIME", "T1", "8:00 AM - 9:00 AM", "8:00 - 9:00", null, { start: "08:00", end: "09:00", shift: "MORNING" }],
   ["TIME", "T2", "9:00 AM - 10:00 AM", "9:00 - 10:00", null, { start: "09:00", end: "10:00", shift: "MORNING" }],

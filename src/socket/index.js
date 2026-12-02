@@ -207,7 +207,7 @@ let socketInit = (app, server) => {
           doctorId: slotKey.doctorId,
           date: slotKey.date,
           timeType: slotKey.timeType,
-          statusId: "S1",
+          status: "HELD",
           bookingId: result.bookingId,
           holdMinutes: result.holdMinutes,
         };

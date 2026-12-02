@@ -4,7 +4,7 @@
  *   saveHospital(input) -> tạo hoặc cập nhật (upsert) nội dung một ngôn ngữ (màn quản trị)
  */
 const db = require("../models");
-const { imageOut, upsertTranslation, defined } = require("../utils/legacyContent");
+const { imageOut, upsertTranslation, defined } = require("../utils/contentHelpers");
 
 const LANGS = ["vi", "en"];
 const MAX = { name: 255, address: 255, phoneNumber: 32 };

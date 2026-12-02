@@ -4,6 +4,7 @@ import emailService from "./emailServices";
 import bookingService from "./bookingService";
 import triageService from "./ai/triageService";
 import { dateToMs } from "../utils/dateKey";
+import { LABELS_VI } from "../utils/appointmentStatus";
 
 let buildUrlEmail = (doctorId, token) => {
   let result = `${process.env.URL_REACT}/verify-booking?token=${token}&doctorId=${doctorId}`;
@@ -115,7 +116,8 @@ let getPatientAppointments = async (patientId) => {
           specialty: tr ? tr.name : "N/A",
           time: dateToMs(b.workDate),
           timeType: label(b.timeTypeDataPatient),
-          status: label(b.statusDataPatient),
+          status: LABELS_VI[b.status] || b.status,
+          statusCode: b.status,
         };
       }),
     };

@@ -1,6 +1,6 @@
 const db = require("../models");
-const { imageOut, pickTranslation, upsertTranslation, defined } = require("../utils/legacyContent");
-const { markdownOf } = require("../utils/legacyShapes");
+const { imageOut, pickTranslation, upsertTranslation, defined } = require("../utils/contentHelpers");
+const { markdownOf } = require("../utils/contentShapes");
 
 let checkRequiredFields = (inputData) => {
   let arrFields = ["action", "imageBase64", "contentHTML", "contentMarkdown", "lang"];

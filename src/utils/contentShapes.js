@@ -1,6 +1,6 @@
 /**
- * Chuyển dữ liệu schema v2 về ĐÚNG hình dạng JSON mà API cũ trả cho frontend.
- * Nguyên tắc: DB chuẩn hoá, nhưng response API giữ nguyên để frontend không phải sửa.
+ * Hình dạng JSON dùng chung cho nội dung bác sĩ, lịch trực và lịch hẹn (Markdown, Doctor_Infor, schedule, appointment).
+ * Hợp đồng API của giao diện hiện có; dữ liệu nguồn là mô hình v3 (xem docs/CSDL_V3.md).
  */
 const { dateToMs } = require("./dateKey");
 

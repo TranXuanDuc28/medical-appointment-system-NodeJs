@@ -1,6 +1,5 @@
 /**
- * Hàm dùng chung cho chuyên khoa / phòng khám / cẩm nang (schema v2).
- * Nội dung giới thiệu nằm trong bảng bản dịch; ở đây map ngược về shape API cũ.
+ * Hàm dùng chung cho chuyên khoa / bệnh viện / cẩm nang: nội dung giới thiệu nằm trong bảng bản dịch.
  */
 
 /** LONGBLOB -> chuỗi như API cũ (Buffer.from(x,"base64").toString("binary")). */

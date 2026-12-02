@@ -171,7 +171,7 @@ const waitUntil = async (fn, ms = 8000) => {
     for (let i = 0; i < N; i++) {
       const p = await mkUser("R3", `p${i}`);
       const doc = doctors[i % ROOMS];
-      const b = await db.Appointment.create({ code: `LT${stamp % 1e7}${i}`.slice(0, 16), doctorId: doc.id, workDate: today, timeType: "T2", bookedByUserId: p.id, statusId: "S2", source: "ONLINE" });
+      const b = await db.Appointment.create({ code: `LT${stamp % 1e7}${i}`.slice(0, 16), doctorId: doc.id, workDate: today, timeType: "T2", bookedByUserId: p.id, status: "CONFIRMED", source: "ONLINE" });
       patients.push({ ...p, doc, bookingId: Number(b.id) });
     }
 
