@@ -137,8 +137,8 @@ const waitUntil = async (fn, ms = 8000) => {
       const ok = res.filter((r) => r.errCode === 0).length;
       const full = res.filter((r) => r.errCode === 4).length;
       const other = res.length - ok - full;
-      const slot = await db.Schedule.findOne({ where: { doctorId: doctor.id, workDate: d, timeType: "T1" }, raw: true });
       const held = await db.Appointment.count({ where: { doctorId: doctor.id, workDate: d } });
+      const slot = { currentNumber: held }; // v3 pha 2: không còn cột đếm; số chỗ giữ chính là số lịch hẹn trong slot
       R.overbooking = { requests: N, capacity: CAP, succeeded: ok, rejectedFull: full, otherErrors: other, bookingsInDb: held, currentNumber: Number(slot.currentNumber), totalMs: Math.round(now() - t0) };
       if (ok !== CAP || held !== CAP || Number(slot.currentNumber) > CAP) problems.push(`OVERBOOKING: ${ok} thành công / ${held} trong DB / currentNumber ${slot.currentNumber}, sức chứa ${CAP}`);
       if (other) problems.push(`Đặt lịch đồng thời: ${other} yêu cầu lỗi lạ (ví dụ: ${JSON.stringify(res.find((r) => ![0, 4].includes(r.errCode)))})`);

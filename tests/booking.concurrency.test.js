@@ -48,6 +48,24 @@ const cleanup = async (db, doctorId, workDate) => {
   await db.Schedule.destroy({ where: { doctorId, workDate } });
 };
 
+test("slot đã đóng (is_closed) không đặt được; mở lại thì đặt được", { skip: !enabled }, async () => {
+  const { db, doctor, workDate, mk } = await setup(501, 3);
+  const booking = require("../src/services/bookingService");
+  try {
+    await db.Schedule.update({ isClosed: true }, { where: { doctorId: doctor.id, workDate, timeType: "T1" } });
+    const closed = await booking.createBooking(mk(0));
+    assert.equal(closed.errCode, 4, "slot đóng báo không còn chỗ");
+    assert.equal(await db.Appointment.count({ where: { doctorId: doctor.id, workDate } }), 0);
+    assert.equal((await booking.refreshSlot({ doctorId: doctor.id, workDate, timeType: "T1" })).status, "closed");
+    await db.Schedule.update({ isClosed: false }, { where: { doctorId: doctor.id, workDate, timeType: "T1" } });
+    assert.equal((await booking.createBooking(mk(1))).errCode, 0);
+    const m = await booking.occupancyOfDay(doctor.id, workDate);
+    assert.equal(m.get("T1"), 1);
+  } finally {
+    await cleanup(db, doctor.id, workDate);
+  }
+});
+
 test("12 yêu cầu đồng thời vào slot sức chứa 2 -> đúng 2 thành công, không overbook", { skip: !enabled }, async () => {
   const { db, doctor, workDate, mk } = await setup(500, 2);
   const booking = require("../src/services/bookingService");
@@ -57,9 +75,12 @@ test("12 yêu cầu đồng thời vào slot sức chứa 2 -> đúng 2 thành c
     assert.equal(ok.length, 2, "đúng 2 booking được giữ chỗ");
     assert.equal(results.filter((r) => r.errCode === 4).length, 10, "10 yêu cầu còn lại báo hết chỗ");
 
-    const slot = await db.Schedule.findOne({ where: { doctorId: doctor.id, workDate, timeType: "T1" }, raw: true });
-    assert.equal(slot.status, "booked");
-    assert.equal(Number(slot.currentNumber), 2);
+    // Không còn cột đếm: tình trạng slot suy ra từ lịch hẹn đang giữ chỗ
+    const state = await booking.refreshSlot({ doctorId: doctor.id, workDate, timeType: "T1" });
+    assert.equal(state.status, "booked");
+    assert.equal(state.occupied, 2);
+    assert.equal(state.capacity, 2);
+    assert.equal(await db.Appointment.count({ where: { doctorId: doctor.id, workDate, timeType: "T1" } }), 2);
 
     // Mỗi booking có mã vé, hash token và hạn giữ chỗ; token gốc không lưu trong DB
     const row = await db.Appointment.findOne({ where: { id: ok[0].booking.id }, raw: true });
@@ -114,8 +135,7 @@ test("booking S1 quá hạn giữ chỗ được nhả bởi sweeper và không 
     await db.Appointment.update({ holdExpiresAt: new Date(Date.now() - 3600 * 1000) }, { where: { id: r.booking.id } });
     const released = await booking.releaseExpiredHolds();
     assert.ok(released >= 1);
-    const slot = await db.Schedule.findOne({ where: { doctorId: doctor.id, workDate, timeType: "T1" }, raw: true });
-    assert.equal(slot.status, "available");
+    assert.equal((await booking.refreshSlot({ doctorId: doctor.id, workDate, timeType: "T1" })).status, "available", "slot trống lại sau khi nhả (suy ra từ lịch hẹn)");
     assert.equal((await booking.verifyBooking({ token: r.booking.token, doctorId: doctor.id })).errCode, 2);
     assert.equal((await booking.createBooking(mk("exp3"))).errCode, 0, "đặt lại được sau khi nhả");
   } finally {

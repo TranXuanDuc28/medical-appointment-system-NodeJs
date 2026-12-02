@@ -41,19 +41,18 @@ const currentShift = (now = new Date()) => {
   return hour < 12 ? "MORNING" : "AFTERNOON";
 };
 
-/** Thông tin khung giờ từ reference_codes.meta ({start,end,shift}). */
+/** Thông tin khung giờ từ time_slots ({start,end,shift}). */
 // Gọi trong transaction thì PHẢI truyền `t`: không có thì truy vấn xin thêm 1 connection trong khi transaction đang giữ 1 cái;
 // nhiều yêu cầu đồng thời > kích thước pool sẽ chờ nhau đến hết hạn (deadlock cạn pool, phát hiện bằng scripts/load-queue.js).
-// Cấu hình khung giờ (reference_codes.meta) gần như bất biến: nhớ 60 giây để mỗi lần check-in không phải đọc lại.
+// Cấu hình khung giờ (time_slots) gần như bất biến: nhớ 60 giây để mỗi lần check-in không phải đọc lại.
 const SLOT_META_TTL_MS = 60 * 1000;
 const slotMetaCache = new Map();
 const slotMeta = async (timeCode, t) => {
   const hit = slotMetaCache.get(timeCode);
   if (hit && hit.expires > Date.now()) return hit.meta;
-  const row = await db.AllCode.findOne({ where: { keyMap: timeCode }, attributes: ["meta"], raw: true, transaction: t });
-  let meta = row && row.meta;
-  if (typeof meta === "string") meta = JSON.parse(meta);
-  if (!meta || !meta.start) throw new QueueError("BAD_SLOT", `Khung giờ ${timeCode} chưa có cấu hình giờ (meta.start)`, 500);
+  const row = await db.TimeSlot.findOne({ where: { code: timeCode }, attributes: ["startTime", "endTime", "shift"], raw: true, transaction: t });
+  if (!row || !row.startTime) throw new QueueError("BAD_SLOT", `Khung giờ ${timeCode} chưa có cấu hình giờ (time_slots)`, 500);
+  const meta = { start: String(row.startTime).slice(0, 5), end: String(row.endTime).slice(0, 5), shift: row.shift };
   slotMetaCache.set(timeCode, { meta, expires: Date.now() + SLOT_META_TTL_MS });
   return meta;
 };
@@ -397,20 +396,13 @@ const loadWalkInCandidates = async ({ specialtyId, clinicId, priority = "NORMAL"
   const ids = profiles.map((p) => Number(p.doctorId));
 
   // Mã khung giờ thuộc ca hiện tại + giờ bắt đầu thật của từng khung
-  const slots = await db.AllCode.findAll({ where: { type: "TIME" }, attributes: ["keyMap", "meta"], raw: true });
-  const slotMeta = new Map();
-  for (const r of slots) {
-    let m = r.meta;
-    if (typeof m === "string") {
-      try { m = JSON.parse(m); } catch (_) { m = null; }
-    }
-    if (m && m.start) slotMeta.set(r.keyMap, { start: m.start, shift: m.shift || (Number(m.start.slice(0, 2)) < 12 ? "MORNING" : "AFTERNOON") });
-  }
+  const slots = await db.TimeSlot.findAll({ attributes: ["code", "startTime", "shift"], raw: true });
+  const slotMeta = new Map(slots.map((r) => [r.code, { start: String(r.startTime).slice(0, 5), shift: r.shift }]));
   const shiftCodes = [...slotMeta].filter(([, v]) => v.shift === shift).map(([k]) => k);
   if (!shiftCodes.length) return [];
 
   const onDuty = await db.Schedule.findAll({
-    where: { doctorId: { [Op.in]: ids }, workDate: today, timeType: { [Op.in]: shiftCodes }, status: { [Op.ne]: "closed" } },
+    where: { doctorId: { [Op.in]: ids }, workDate: today, timeType: { [Op.in]: shiftCodes }, isClosed: false },
     attributes: ["doctorId"], raw: true,
   });
   const dutyIds = [...new Set(onDuty.map((r) => Number(r.doctorId)))];

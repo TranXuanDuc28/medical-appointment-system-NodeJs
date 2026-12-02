@@ -187,11 +187,11 @@ test("tự phân bác sĩ: chỉ định doctorId vẫn đúng như cũ; lỗi �
     await expectErr(queue.suggestWalkInDoctors({ specialtyId, priority: "X", actor: receptionist }), "BAD_REQUEST");
 
     // Bác sĩ d1 nghỉ (đóng mọi lịch hôm nay) -> chỉ còn d2
-    await db.Schedule.update({ status: "closed" }, { where: { doctorId: d1.id, workDate: require("../src/utils/dateKey").todayDate() } });
+    await db.Schedule.update({ isClosed: true }, { where: { doctorId: d1.id, workDate: require("../src/utils/dateKey").todayDate() } });
     const only = await queue.suggestWalkInDoctors({ specialtyId, actor: receptionist });
     assert.deepEqual(only.candidates.map((c) => c.doctorId), [d2.id]);
     // không còn ai trực
-    await db.Schedule.update({ status: "closed" }, { where: { doctorId: d2.id, workDate: require("../src/utils/dateKey").todayDate() } });
+    await db.Schedule.update({ isClosed: true }, { where: { doctorId: d2.id, workDate: require("../src/utils/dateKey").todayDate() } });
     await expectErr(queue.createWalkIn({ specialtyId, name: "Hết bác sĩ", actor: receptionist }), "NO_DOCTOR_AVAILABLE");
   } finally {
     await teardown(ctx);

@@ -70,18 +70,10 @@ const delInvoices = async (visitIdsSql, t) => {
       await del(`DELETE FROM visits WHERE visit_date = '${today}'`, t);
       await del(`DELETE FROM queue_counters WHERE visit_date = '${today}'`, t); // số thứ tự bắt đầu lại từ 001
 
-      // 2. Lịch hẹn demo hôm nay: xoá, rồi tính lại số chỗ đã giữ của các khung giờ bị ảnh hưởng (chỉ HELD/CONFIRMED/FULFILLED giữ chỗ)
-      const slots = await q(`SELECT DISTINCT doctor_id, time_code FROM appointments WHERE booked_by_user_id IN (${demoIds}) AND work_date = '${today}'`, t);
+      // 2. Lịch hẹn demo hôm nay: xoá (số chỗ đã giữ suy ra từ lịch hẹn nên không còn phải đếm lại)
       await delInvoices(`SELECT id FROM visits WHERE appointment_id IN (SELECT id FROM appointments WHERE booked_by_user_id IN (${demoIds}) AND work_date = '${today}')`, t);
       await del(`DELETE FROM visits WHERE appointment_id IN (SELECT id FROM appointments WHERE booked_by_user_id IN (${demoIds}) AND work_date = '${today}')`, t);
       await del(`DELETE FROM appointments WHERE booked_by_user_id IN (${demoIds}) AND work_date = '${today}'`, t);
-      for (const s of slots) {
-        await del(
-          `UPDATE schedules SET current_patients = (SELECT COUNT(*) FROM appointments WHERE doctor_id = ${Number(s.doctor_id)} AND work_date = '${today}' AND time_code = '${String(s.time_code).replace(/'/g, "")}' AND status IN ('HELD','CONFIRMED','FULFILLED')),
-               status = IF(status = 'booked' AND current_patients < max_patients, 'available', status)
-           WHERE doctor_id = ${Number(s.doctor_id)} AND work_date = '${today}' AND time_code = '${String(s.time_code).replace(/'/g, "")}'`, t
-        );
-      }
 
       // 3. Dữ liệu rác của test (vé của phòng test + lịch hẹn của người dùng test đã bị xoá ở bước 1 nếu thuộc hôm nay; xoá nốt phần còn lại)
       await delInvoices(`SELECT id FROM visits WHERE room_id IN (${debrisRooms})`, t);
@@ -89,7 +81,7 @@ const delInvoices = async (visitIdsSql, t) => {
       await delInvoices(`SELECT id FROM visits WHERE appointment_id IN (SELECT id FROM appointments WHERE booked_by_user_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers}))`, t);
       await del(`DELETE FROM visits WHERE appointment_id IN (SELECT id FROM appointments WHERE booked_by_user_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers}))`, t);
       await del(`DELETE FROM appointments WHERE booked_by_user_id IN (${debrisUsers}) OR doctor_id IN (${debrisUsers})`, t);
-      await del(`DELETE FROM schedules WHERE doctor_id IN (${debrisUsers}) OR room_id IN (${debrisRooms})`, t);
+      await del(`DELETE FROM appointment_slots WHERE doctor_id IN (${debrisUsers}) OR room_id IN (${debrisRooms})`, t);
       await del(`DELETE FROM rooms WHERE id IN (${debrisRooms})`, t);
       // (liên kết tài khoản–bệnh nhân xoá theo người dùng nhờ ON DELETE CASCADE)
       await del(`DELETE FROM users WHERE id IN (${debrisUsers})`, t); // hồ sơ bác sĩ test xoá theo (ON DELETE CASCADE)

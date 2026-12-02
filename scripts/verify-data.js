@@ -23,6 +23,8 @@ const visitTable = async () => ((await hasTable("visits")) ? "visits" : "queue_t
 const dateCol = async () => ((await hasTable("visits")) ? "visit_date" : "ticket_date");
 const apptCol = async () => ((await hasTable("visits")) ? "appointment_id" : "booking_id");
 const patientCol = async () => ((await hasTable("visits")) ? "patient_id" : "patient_profile_id");
+const slotTable = async () => ((await hasTable("appointment_slots")) ? "appointment_slots" : "schedules");
+const capCol = async () => ((await hasTable("appointment_slots")) ? "capacity" : "max_patients");
 const apptTable = async () => ((await hasTable("appointments")) ? "appointments" : "bookings");
 
 /** Mỗi chỉ số: { v2: async () => giá trị, v3: async () => giá trị } (giá trị là số hoặc object phẳng chuỗi→số). */
@@ -74,9 +76,30 @@ const METRICS = {
     v2: async () => {
       const t = await apptTable();
       const holding = (await hasColumn(t, "status")) ? "b.status IN ('HELD','CONFIRMED','FULFILLED')" : "b.status_code IN ('S1','S2','S3','S5','S6')";
-      return one(`SELECT COUNT(*) FROM (SELECT s.id FROM schedules s JOIN ${t} b ON b.doctor_id = s.doctor_id AND b.work_date = s.work_date AND b.time_code = s.time_code
-                   AND ${holding} GROUP BY s.id, s.max_patients HAVING COUNT(*) > s.max_patients) x`);
+      const st = await slotTable();
+      const cap = await capCol();
+      return one(`SELECT COUNT(*) FROM (SELECT s.id FROM ${st} s JOIN ${t} b ON b.doctor_id = s.doctor_id AND b.work_date = s.work_date AND b.time_code = s.time_code
+                   AND ${holding} GROUP BY s.id, s.${cap} HAVING COUNT(*) > s.${cap}) x`);
     },
+  },
+  // Slot (khung giờ làm việc của bác sĩ): số lượng, tổng sức chứa, số slot đóng, số lịch hẹn đang giữ chỗ — cùng ý nghĩa ở hai schema (pha 2 bỏ cột đếm)
+  slots: { v2: async () => one(`SELECT COUNT(*) FROM ${await slotTable()}`) },
+  slot_capacity: { v2: async () => one(`SELECT COALESCE(SUM(${await capCol()}),0) FROM ${await slotTable()}`) },
+  slots_closed: {
+    v2: async () => ((await hasTable("appointment_slots")) ? one("SELECT COUNT(*) FROM appointment_slots WHERE is_closed = 1") : one("SELECT COUNT(*) FROM schedules WHERE status = 'closed'")),
+  },
+  slot_holders: {
+    v2: async () => {
+      const t = await apptTable();
+      const holding = (await hasColumn(t, "status")) ? "status IN ('HELD','CONFIRMED','FULFILLED')" : "status_code IN ('S1','S2','S3','S5','S6')";
+      return one(`SELECT COUNT(*) FROM ${t} WHERE ${holding}`);
+    },
+  },
+  /** Mọi slot dùng khung giờ có giờ hợp lệ (v3: tham chiếu time_slots bằng khoá ngoại; ở v2 so với meta JSON) — bất biến = 0. */
+  slots_without_time: {
+    v2: async () => ((await hasTable("time_slots"))
+      ? one("SELECT COUNT(*) FROM appointment_slots s LEFT JOIN time_slots t ON t.code = s.time_code WHERE t.code IS NULL")
+      : one("SELECT COUNT(*) FROM schedules s LEFT JOIN reference_codes r ON r.code = s.time_code AND r.type = 'TIME' WHERE r.code IS NULL")),
   },
 
   // --- lượt khám / hàng đợi

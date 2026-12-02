@@ -5,9 +5,9 @@
  * S2 = đã xác nhận, S3 = đã khám/gửi đơn, S4 = đã huỷ / hết hạn giữ chỗ, S5 = đã thanh toán, S6 = chưa thanh toán.
  *
  * Slot "đang bị chiếm" = booking ở S2/S3/S5/S6, hoặc S1 còn trong hạn giữ chỗ.
- * Sức chứa slot = schedules.max_patients (>= 1, có CHECK ở DB).
+ * Sức chứa slot = appointment_slots.capacity (>= 1, có CHECK ở DB). KHÔNG còn cột đếm: số chỗ đã giữ = số lịch hẹn đang giữ chỗ, đếm trong giao dịch đã khoá dòng slot.
  *
- * Ràng buộc ở DB (không chỉ ở code): FK ghép (doctor_id, work_date, time_code) -> schedules,
+ * Ràng buộc ở DB (không chỉ ở code): FK ghép (doctor_id, work_date, time_code) -> appointment_slots,
  * UNIQUE(patient_id, work_date, time_code, holder_flag) chặn 1 người giữ 2 lịch cùng giờ.
  *
  * Giao diện với phần còn lại của hệ thống vẫn dùng "date" là chuỗi ms (API cũ); bên trong dùng workDate (DATE).
@@ -39,15 +39,22 @@ const activeWhere = () => ({
 const countOccupied = (slotKey, transaction) =>
   db.Appointment.count({ where: { ...slotWhere(slotKey), ...activeWhere() }, transaction });
 
-/** Đồng bộ schedules.current_patients/status với số booking thực tế (gọi trong transaction đã khoá slot). */
+/** Tình trạng slot suy ra từ số lịch hẹn đang giữ chỗ (không ghi gì vào CSDL). status: 'closed' | 'booked' (hết chỗ) | 'available'. */
 const refreshSlot = async (slotKey, transaction) => {
   const slot = await db.Schedule.findOne({ where: slotWhere(slotKey), transaction, raw: false });
   if (!slot) return null;
   const occupied = await countOccupied(slotKey, transaction);
   const capacity = slotCapacity(slot);
-  const status = occupied >= capacity ? "booked" : "available";
-  await slot.update({ currentNumber: Math.min(occupied, capacity), status }, { transaction });
+  const status = slot.isClosed ? "closed" : occupied >= capacity ? "booked" : "available";
   return { occupied, capacity, status };
+};
+
+/** Số lịch hẹn đang giữ chỗ của từng khung giờ của một bác sĩ trong ngày: Map(timeType -> số). Một truy vấn cho cả ngày. */
+const occupancyOfDay = async (doctorId, workDate, transaction) => {
+  const rows = await db.Appointment.findAll({
+    where: { doctorId, workDate, ...activeWhere() }, attributes: ["timeType", [db.sequelize.fn("COUNT", db.sequelize.col("id")), "n"]], group: ["timeType"], raw: true, transaction,
+  });
+  return new Map(rows.map((r) => [r.timeType, Number(r.n)]));
 };
 
 const newTransaction = () =>
@@ -114,12 +121,10 @@ const createBooking = async (data) => {
       return { errCode: 3, errMessage: "Khung giờ khám không tồn tại!" };
     }
 
-    // 2. Kiểm tra còn chỗ
+    // 2. Kiểm tra slot còn mở và còn chỗ
     const occupied = await countOccupied(slotKey, t);
-    if (occupied >= slotCapacity(slot)) {
-      await slot.update({ currentNumber: slotCapacity(slot), status: "booked" }, { transaction: t });
-      await t.commit();
-      await clearScheduleCache();
+    if (slot.isClosed || occupied >= slotCapacity(slot)) {
+      await t.rollback();
       return { errCode: 4, errMessage: "Khung giờ này đã hết chỗ, vui lòng chọn giờ khác!" };
     }
 
@@ -244,7 +249,6 @@ const cancelBookingById = async (bookingId, { actor, force = false, reason = nul
     const slotKey = { doctorId: booking.doctorId, workDate: booking.workDate, timeType: booking.timeType };
     await lockSlot(slotKey, t);
     await booking.update({ status: statusForCancel(reason), cancelledAt: new Date(), cancelReason: reason }, { transaction: t });
-    await refreshSlot(slotKey, t);
     await t.commit();
     await clearScheduleCache();
     return { errCode: 0, errMessage: "Huỷ lịch hẹn thành công!", slotKey: apiSlotKey(slotKey) };
@@ -310,5 +314,6 @@ module.exports = {
   releaseExpiredHolds,
   startHoldSweeper,
   refreshSlot,
+  occupancyOfDay,
   sha256,
 };

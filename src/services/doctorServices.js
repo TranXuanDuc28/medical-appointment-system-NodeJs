@@ -313,7 +313,7 @@ let bulkCreateScheduleServices = async (data) => {
     const key = `${doctorId}|${workDate}|${item.timeType}`;
     if (seen.has(key)) continue; // trùng ngay trong yêu cầu
     seen.add(key);
-    rows.push({ doctorId, workDate, timeType: item.timeType, maxNumber, currentNumber: 0, status: "available" });
+    rows.push({ doctorId, workDate, timeType: item.timeType, maxNumber });
   }
 
   if (rows.length) {
@@ -349,10 +349,17 @@ let getScheduleDoctorByDateServices = async ({ doctorId, date }) => {
       order: [["id", "ASC"]],
       raw: false,
     });
+    // Số chỗ đã giữ và trạng thái KHÔNG còn lưu ở slot: suy ra từ lịch hẹn đang giữ chỗ (HELD còn hạn / CONFIRMED / FULFILLED), một truy vấn cho cả ngày
+    const occupied = await require("./bookingService").occupancyOfDay(doctorId, workDate);
     list = rows.map((r) => {
       const s = scheduleOf(r);
       delete s.workDate;
       delete s.roomId;
+      delete s.isClosed;
+      const taken = occupied.get(s.timeType) || 0;
+      const cap = Number(s.maxNumber) > 0 ? Number(s.maxNumber) : 1;
+      s.currentNumber = Math.min(taken, cap);
+      s.status = r.isClosed ? "closed" : taken >= cap ? "booked" : "available";
       return s;
     });
   }
