@@ -1,9 +1,9 @@
 "use strict";
 module.exports = (sequelize, DataTypes) => {
   const T = sequelize.define(
-    "Clinic_Translation",
+    "HospitalProfileTranslation",
     {
-      clinicId: DataTypes.BIGINT.UNSIGNED,
+      hospitalId: { type: DataTypes.TINYINT.UNSIGNED, defaultValue: 1 },
       lang: DataTypes.CHAR(2),
       name: DataTypes.STRING,
       address: DataTypes.STRING,
@@ -11,10 +11,10 @@ module.exports = (sequelize, DataTypes) => {
       contentMarkdown: DataTypes.TEXT("medium"),
       contentHtml: DataTypes.TEXT("medium"),
     },
-    { tableName: "clinic_translations" }
+    { tableName: "hospital_profile_translations" }
   );
   T.associate = (models) => {
-    T.belongsTo(models.Clinic, { foreignKey: "clinicId", as: "clinicData" });
+    T.belongsTo(models.HospitalProfile, { foreignKey: "hospitalId", as: "hospital" });
   };
   return T;
 };

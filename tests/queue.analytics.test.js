@@ -79,10 +79,10 @@ const setup = async () => {
   const { DEFAULT_ROLE_PERMISSIONS } = require("../src/config/permissions");
   const { todayDate } = require("../src/utils/dateKey");
 
-  const profile = await db.DoctorProfile.findOne({ attributes: ["doctorId", "clinicId", "specialtyId"], raw: true, order: [["doctorId", "ASC"]] });
+  const profile = await db.DoctorProfile.findOne({ attributes: ["doctorId", "specialtyId"], raw: true, order: [["doctorId", "ASC"]] });
   assert.ok(profile, "cần ít nhất 1 bác sĩ trong DB");
   const undo = { rooms: [], schedules: [], createdSchedules: [], users: [], tickets: [] };
-  const room = await db.Room.create({ clinicId: profile.clinicId, specialtyId: profile.specialtyId, code: `QA${Date.now() % 100000}`, name: "Phòng thống kê", floor: "9", isActive: true });
+  const room = await db.Room.create({ specialtyId: profile.specialtyId, code: `QA${Date.now() % 100000}`, name: "Phòng thống kê", floor: "9", isActive: true });
   undo.rooms.push(room.id);
   const staff = await db.User.create({ email: `qatest-staff-${Date.now()}@example.com`, firstName: "Q", lastName: "A", roleId: "R5", isActive: true, tokenVersion: 0 });
   undo.users.push(staff.id);
@@ -135,7 +135,7 @@ test("getStats: tổng, tỉ lệ vắng, thời gian chờ/khám trung bình, t
     // Ngày 2: 1 ca COMPLETED (chờ 5', khám 15')
     await s.mkTicket(1, { date: d2, status: "COMPLETED", checkIn: s.T(d2, "09:00"), start: s.T(d2, "09:05"), finish: s.T(d2, "09:20") });
 
-    const st = await analytics.getStats({ from: d1, to: d2, clinicId: Number(s.profile.clinicId) });
+    const st = await analytics.getStats({ from: d1, to: d2 });
     assert.equal(st.days, 2);
     assert.equal(st.totals.total, 6);
     assert.equal(st.totals.done, 4);
@@ -160,11 +160,11 @@ test("getStats: tổng, tỉ lệ vắng, thời gian chờ/khám trung bình, t
     assert.equal(st.byDoctor[0].done, 4);
 
     // Lọc ngày: chỉ ngày 2
-    const one = await analytics.getStats({ from: d2, to: d2, clinicId: Number(s.profile.clinicId) });
+    const one = await analytics.getStats({ from: d2, to: d2 });
     assert.equal(one.totals.total, 1);
     assert.equal(one.totals.noShowRate, 0);
     // Khoảng không có dữ liệu: số 0 / null, không lỗi
-    const empty = await analytics.getStats({ from: "2031-07-01", to: "2031-07-02", clinicId: Number(s.profile.clinicId) });
+    const empty = await analytics.getStats({ from: "2031-07-01", to: "2031-07-02" });
     assert.equal(empty.totals.total, 0);
     assert.equal(empty.totals.noShowRate, null);
     assert.equal(empty.totals.avgWaitMin, null);
@@ -180,7 +180,7 @@ test("getHeatmap (ngày khác hôm nay): có số liệu phòng, không có màu
     const d = "2031-06-10";
     await s.mkTicket(1, { date: d, status: "COMPLETED", checkIn: s.T(d, "08:00"), start: s.T(d, "08:10"), finish: s.T(d, "08:30") });
     await s.mkTicket(2, { date: d, status: "NO_SHOW", checkIn: s.T(d, "08:00") });
-    const h = await analytics.getHeatmap({ date: d, clinicId: Number(s.profile.clinicId) });
+    const h = await analytics.getHeatmap({ date: d });
     assert.equal(h.live, false);
     const room = h.rooms.find((x) => x.roomId === Number(s.room.id));
     assert.ok(room);
@@ -213,9 +213,8 @@ test("getHeatmap (hôm nay): phòng có bác sĩ trực đổi màu theo số ng
       }
     }
     const find = (h) => h.rooms.find((x) => x.roomId === Number(room.id));
-    const clinicId = Number(profile.clinicId);
 
-    let h = await analytics.getHeatmap({ clinicId });
+    let h = await analytics.getHeatmap();
     assert.equal(h.live, true);
     assert.deepEqual(h.thresholds, { yellow: 5, red: 10 });
     assert.equal(find(h).level, "GREEN", "phòng trống, bác sĩ trực: xanh");
@@ -224,7 +223,7 @@ test("getHeatmap (hôm nay): phòng có bác sĩ trực đổi màu theo số ng
     assert.equal(find(h).doctors.length, 1);
 
     for (let i = 0; i < 4; i++) await queue.createWalkIn({ doctorId: Number(profile.doctorId), name: `Chờ ${i}`, actor });
-    h = await analytics.getHeatmap({ clinicId });
+    h = await analytics.getHeatmap();
     const r = find(h);
     assert.equal(r.waiting, 4);
     assert.ok(r.waitMin >= 10, `4 người chờ phải >= 10 phút, nhận ${r.waitMin}`);
@@ -233,9 +232,9 @@ test("getHeatmap (hôm nay): phòng có bác sĩ trực đổi màu theo số ng
     assert.equal(r.walkIn, 4);
 
     // Phòng khác không có bác sĩ trực và không có người: IDLE
-    const idle = await db.Room.create({ clinicId: profile.clinicId, specialtyId: profile.specialtyId, code: `QI${Date.now() % 100000}`, name: "Phòng trống", isActive: true });
+    const idle = await db.Room.create({ specialtyId: profile.specialtyId, code: `QI${Date.now() % 100000}`, name: "Phòng trống", isActive: true });
     undo.rooms.push(idle.id);
-    h = await analytics.getHeatmap({ clinicId });
+    h = await analytics.getHeatmap();
     const idleRow = h.rooms.find((x) => x.roomId === Number(idle.id));
     assert.equal(idleRow.level, "IDLE");
     assert.equal(idleRow.waitMin, null);

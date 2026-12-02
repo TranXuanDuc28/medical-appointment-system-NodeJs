@@ -141,11 +141,11 @@ const resolveRoom = async ({ doctorId, workDate, timeType }, t) => {
     const room = await db.Room.findOne({ where: { id: withRoom.roomId, isActive: true }, raw: false, transaction: t });
     if (room) return room;
   }
-  const profile = await db.DoctorProfile.findOne({ where: { doctorId }, attributes: ["clinicId", "specialtyId"], raw: true, transaction: t });
+  const profile = await db.DoctorProfile.findOne({ where: { doctorId }, attributes: ["specialtyId"], raw: true, transaction: t });
   if (profile) {
     const room =
-      (await db.Room.findOne({ where: { clinicId: profile.clinicId, specialtyId: profile.specialtyId, isActive: true }, order: [["id", "ASC"]], raw: false, transaction: t })) ||
-      (await db.Room.findOne({ where: { clinicId: profile.clinicId, isActive: true }, order: [["id", "ASC"]], raw: false, transaction: t }));
+      (await db.Room.findOne({ where: { specialtyId: profile.specialtyId, isActive: true }, order: [["id", "ASC"]], raw: false, transaction: t })) ||
+      (await db.Room.findOne({ where: { isActive: true }, order: [["id", "ASC"]], raw: false, transaction: t }));
     if (room) return room;
   }
   throw new QueueError("NO_ROOM", "Bác sĩ chưa được gán phòng khám (tạo phòng và gán phòng trước)", 409);
@@ -385,12 +385,11 @@ const checkIn = async ({ bookingId, code, actor }) =>
  * Lọc theo chuyên khoa/phòng khám (tuỳ chọn). Bác sĩ chưa có phòng bị loại.
  * Ước tính dùng thời lượng trung bình thực tế của từng bác sĩ (không gọi AI cho từng ứng viên để giữ nhanh).
  */
-const loadWalkInCandidates = async ({ specialtyId, clinicId, priority = "NORMAL", now = new Date() } = {}) => {
+const loadWalkInCandidates = async ({ specialtyId, priority = "NORMAL", now = new Date() } = {}) => {
   const today = todayDate();
   const shift = currentShift(now);
   const profileWhere = {};
   if (specialtyId) profileWhere.specialtyId = specialtyId;
-  if (clinicId) profileWhere.clinicId = clinicId;
   const profiles = await db.DoctorProfile.findAll({ where: profileWhere, attributes: ["doctorId"], raw: true });
   if (!profiles.length) return [];
   const ids = profiles.map((p) => Number(p.doctorId));
@@ -447,26 +446,26 @@ const loadWalkInCandidates = async ({ specialtyId, clinicId, priority = "NORMAL"
 };
 
 /** Gợi ý bác sĩ cho bệnh nhân vãng lai (nhân viên quầy xem bảng tải trước khi đăng ký). */
-const suggestWalkInDoctors = async ({ specialtyId, clinicId, priority = "NORMAL", actor }) => {
+const suggestWalkInDoctors = async ({ specialtyId, priority = "NORMAL", actor }) => {
   if (!has(actor, P.WALKIN) && !has(actor, "queue:rebalance")) throw forbid();
   if (!["NORMAL", "PRIORITY", "EMERGENCY"].includes(priority)) throw new QueueError("BAD_REQUEST", "Mức ưu tiên không hợp lệ", 400);
-  const candidates = await loadWalkInCandidates({ specialtyId: specialtyId || undefined, clinicId: clinicId || undefined, priority });
+  const candidates = await loadWalkInCandidates({ specialtyId: specialtyId || undefined, priority });
   return { shift: currentShift(), recommendedDoctorId: candidates.length ? candidates[0].doctorId : null, candidates };
 };
 
 /**
  * Đăng ký bệnh nhân vãng lai tại quầy (không có tài khoản/lịch hẹn).
  *  - Có doctorId: xếp đúng bác sĩ đó (như cũ).
- *  - Không có doctorId: cần specialtyId (và/hoặc clinicId) -> tự chọn bác sĩ đang trực có thời gian chờ ngắn nhất (cân bằng tải).
+ *  - Không có doctorId: cần specialtyId -> tự chọn bác sĩ đang trực có thời gian chờ ngắn nhất (cân bằng tải).
  *    Lý do chọn được ghi vào queue_events.payload (assignedBy/considered) để truy vết.
  */
-const createWalkIn = async ({ doctorId, specialtyId, clinicId, name, phone, dateOfBirth, patientId, priority = "NORMAL", actor }) => {
+const createWalkIn = async ({ doctorId, specialtyId, name, phone, dateOfBirth, patientId, priority = "NORMAL", actor }) => {
   let balance = null;
   if (!doctorId) {
     if (!has(actor, P.WALKIN)) throw forbid();
     if (!["NORMAL", "PRIORITY", "EMERGENCY"].includes(priority)) throw new QueueError("BAD_REQUEST", "Mức ưu tiên không hợp lệ", 400);
-    if (!specialtyId && !clinicId) throw new QueueError("BAD_REQUEST", "Cần chọn bác sĩ hoặc chuyên khoa để hệ thống tự phân phòng", 400);
-    const candidates = await loadWalkInCandidates({ specialtyId, clinicId, priority });
+    if (!specialtyId) throw new QueueError("BAD_REQUEST", "Cần chọn bác sĩ hoặc chuyên khoa để hệ thống tự phân phòng", 400);
+    const candidates = await loadWalkInCandidates({ specialtyId, priority });
     if (!candidates.length) throw new QueueError("NO_DOCTOR_AVAILABLE", "Hiện không có bác sĩ nào đang trực (có phòng) cho chuyên khoa này", 409);
     const best = candidates[0];
     doctorId = best.doctorId;
@@ -956,17 +955,16 @@ const getRoomSnapshot = ({ roomId, ticketDate }) => getRoomDisplay({ roomId, dat
 
 /* ------------------------------ quản lý phòng ------------------------------ */
 
-const listRooms = async ({ clinicId } = {}) =>
-  db.Room.findAll({ where: clinicId ? { clinicId } : {}, order: [["clinicId", "ASC"], ["code", "ASC"]], raw: true });
+const listRooms = async () => db.Room.findAll({ order: [["code", "ASC"]], raw: true });
 
-const createRoom = async ({ clinicId, specialtyId, code, name, floor }, actor) => {
+const createRoom = async ({ specialtyId, code, name, floor }, actor) => {
   if (!has(actor, P.ROOM)) throw forbid();
-  if (!clinicId || !code || !name) throw new QueueError("BAD_REQUEST", "Thiếu clinicId, code hoặc name", 400);
+  if (!code || !name) throw new QueueError("BAD_REQUEST", "Thiếu code hoặc name", 400);
   try {
-    return await db.Room.create({ clinicId, specialtyId: specialtyId || null, code: String(code).trim(), name: String(name).trim(), floor: floor || null, isActive: true });
+    return await db.Room.create({ specialtyId: specialtyId || null, code: String(code).trim(), name: String(name).trim(), floor: floor || null, isActive: true });
   } catch (e) {
-    if (e.original && e.original.code === "ER_DUP_ENTRY") throw new QueueError("DUPLICATE", "Mã phòng đã tồn tại trong phòng khám này", 409);
-    if (e.original && e.original.code === "ER_NO_REFERENCED_ROW_2") throw new QueueError("BAD_REQUEST", "Phòng khám hoặc chuyên khoa không tồn tại", 400);
+    if (e.original && e.original.code === "ER_DUP_ENTRY") throw new QueueError("DUPLICATE", "Mã phòng đã tồn tại", 409);
+    if (e.original && e.original.code === "ER_NO_REFERENCED_ROW_2") throw new QueueError("BAD_REQUEST", "Chuyên khoa không tồn tại", 400);
     throw e;
   }
 };
@@ -993,9 +991,8 @@ const assignRoom = async ({ doctorId, date, roomId }, actor) => {
   if (!workDate) throw new QueueError("BAD_REQUEST", "Ngày không hợp lệ", 400);
   const room = await db.Room.findOne({ where: { id: roomId, isActive: true }, raw: true });
   if (!room) throw new QueueError("BAD_REQUEST", "Phòng không tồn tại hoặc đã tắt", 400);
-  const profile = await db.DoctorProfile.findOne({ where: { doctorId }, attributes: ["clinicId"], raw: true });
+  const profile = await db.DoctorProfile.findOne({ where: { doctorId }, attributes: ["doctorId"], raw: true });
   if (!profile) throw new QueueError("BAD_REQUEST", "Không tìm thấy bác sĩ", 400);
-  if (String(profile.clinicId) !== String(room.clinicId)) throw new QueueError("BAD_REQUEST", "Phòng không thuộc phòng khám của bác sĩ", 400);
   const [updated] = await db.Schedule.update({ roomId }, { where: { doctorId, workDate } });
   return { updatedSlots: updated };
 };

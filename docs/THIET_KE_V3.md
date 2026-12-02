@@ -315,3 +315,22 @@ Không đổi mô hình dữ liệu; chỉ đồng bộ tài liệu/công cụ v
 **Kiểm chứng:** `RUN_DB_TESTS=1 npm test` 136/136; sau khi dựng lại image `api`/`web` từ `main` đã merge: E2E API 126 đạt, E2E trình duyệt 74 đạt (0 lỗi, 0 bỏ qua). Hai dòng log console của E2E trình duyệt đã truy ra: 404 từ `POST /api/queue/check-in` là phép thử **cố ý** "mã vé không tồn tại"; thông báo 400 phía bệnh nhân không xuất hiện ở lần chạy có ghi URL (không tái hiện được, chưa xác định).
 
 **Còn tồn đọng:** `smoke:doctor`/`smoke:misc`/`smoke:content` (viết từ thời v1) lỗi vì cần dữ liệu nội dung mà CSDL demo không có (cẩm nang, phòng khám có giới thiệu, nhiều bác sĩ) — không phải hồi quy, đã được `npm test` + E2E thay thế; `scripts/legacy-fixture.js` chỉ chạy được trên schema trước pha 1 (dùng `backups/fixture-v2.sql`). Test `queue.analytics` (bản đồ nhiệt) phụ thuộc giờ trong ngày; 6b/6c chưa làm.
+
+### Pha 6b — một bệnh viện (XONG 02/12)
+Đóng nốt L9 ("đa cơ sở nửa vời") theo hướng đã chốt: hệ thống chỉ có **một bệnh viện**.
+
+**Mô hình & hành vi** (migration `20261214000000-hospital`, hoàn tác được):
+- `clinics` + `clinic_translations` → **`hospital_profile`** (đúng 1 dòng, `CHECK (id = 1)`) + `hospital_profile_translations` (vi/en). *Lệch tên so với §3.1 (`facility`):* bảng `facilities` đã tồn tại là danh bạ cơ sở y tế bên ngoài (có gói khám, module riêng) nên dùng tên khác để khỏi nhầm.
+- Bỏ `rooms.clinic_id` và `doctor_profiles.clinic_id`; `rooms` đổi UNIQUE `(clinic_id, code)` → `UNIQUE (code)`.
+- **Nếu CSDL cũ có nhiều phòng khám:** giữ phòng khám có nhiều phòng + bác sĩ nhất (hoà thì id nhỏ nhất) làm bệnh viện; mọi phòng khám cũ nằm nguyên trong `legacy_clinics`/`legacy_clinic_translations`, ánh xạ phòng/bác sĩ → phòng khám cũ và mã phòng gốc ở `legacy_clinic_links`. Mã phòng trùng giữa các cơ sở được thêm hậu tố `-<id cơ sở cũ>`. `down` dựng lại từ các bảng này (giữ id cũ, ghi nội dung bệnh viện hiện tại đè lên phòng khám đã giữ).
+- API: `GET /api/hospital?lang=` (công khai: nội dung + danh sách bác sĩ; thiếu bản dịch thì dùng tiếng Việt) và `PUT /api/hospital` (`content:manage`; upsert một ngôn ngữ; ảnh/điện thoại không gửi thì giữ nguyên). **Bỏ** `/api/get-clinic`, `/api/get-detail-clinic-by-id`, `/api/create-new-clinic`. Các API hàng đợi không còn nhận/trả `clinicId` (đăng ký vãng lai tự phân phòng giờ cần `specialtyId`).
+- `nameClinic`/`addressClinic` của bác sĩ (cột `doctor_profile_translations.clinic_name/clinic_address`) **được giữ** nhưng thành chữ ghi chú "nơi khám" riêng của bác sĩ, tuỳ chọn (trước đây bắt buộc). Chưa tự lấy tên/địa chỉ bệnh viện làm mặc định ở màn hình bệnh nhân: còn lại cho 6c.
+- Giao diện: trang `/hospital` (giới thiệu + bác sĩ) thay `/detail-clinic/:id` (liên kết cũ chuyển về `/hospital`); thẻ ở trang chủ thành một thẻ bệnh viện; admin `/system/manage-hospital` ("Thông tin bệnh viện", vi/en) thay "Quản lý phòng khám"; `ManageDoctor` bỏ ô chọn phòng khám. Bỏ bảng ánh xạ cứng `FACILITY_CLINIC_MAP` (trỏ tới phòng khám id 3 và 7 vốn không có trong dữ liệu) ở trang khám tổng quát: bấm cơ sở sẽ mở cửa sổ thông tin cơ sở như các cơ sở khác.
+
+**Kiểm chứng**
+- Diễn tập trên CSDL thử **có 3 phòng khám** (id 1–3, 2 mã phòng trùng, 1 bác sĩ thuộc cơ sở 2, 1 phòng khám ngừng hoạt động): lên → 39/39 chỉ số khớp (thêm chỉ số `hospital_content`, `rooms_active`, `doctors_by_specialty`); xuống → khớp, `clinic_id` và mã phòng gốc khôi phục đúng từng dòng; lên lại → khớp. CSDL demo thật (1 phòng khám): sao lưu `clinic_queue-truoc-pha6b.sql`, 39/39 khớp.
+- `RUN_DB_TESTS=1 npm test`: 139/139 (+3 test `hospital`: lưu/đọc/dự phòng ngôn ngữ/giữ ảnh, từ chối giá trị sai không ghi gì, ràng buộc CSDL). Một lần chạy toàn bộ có 1 test cạnh tranh đồng thời (`queue.perf`, ETA gộp) lỗi ngay sau khi container `api` vừa khởi động lại dùng chung CSDL; chạy lại 3 lần riêng + 1 lần toàn bộ đều đạt, chưa xác định nguyên nhân.
+- E2E (stack dựng lại từ nhánh): API 133 đạt (+7), giao diện 78 đạt (+4: sửa tên ở admin → trang công khai hiện đúng → liên kết cũ chuyển hướng → khôi phục), 0 lỗi, 0 bỏ qua.
+- Hai dòng log console cũ đã truy ra: 404 `check-in` là phép thử âm tính cố ý; 400 phía bệnh nhân là nút đăng nhập Google (`accounts.google.com`), bên ngoài hệ thống. Trang `/hospital` thỉnh thoảng ghi 400 của `socket.io` polling khi chuyển trang (phiên cũ bị đóng), vô hại.
+
+**Còn lại / không làm:** `scripts/migrate-v1-to-v2.js` (nhập dữ liệu v1) vẫn ghi `clinics`; script này chỉ đúng với schema v2 gốc và đã lệch từ các pha trước. 6c (bỏ lớp tương thích S1–S6, `bookingData`, `legacy*`) chưa làm.

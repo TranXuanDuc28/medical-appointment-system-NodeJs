@@ -11,8 +11,8 @@ module.exports = (db) => {
 
   const ensureRoom = async (doctorId) => {
     if (room) return room;
-    const prof = await db.DoctorProfile.findOne({ where: { doctorId }, attributes: ["clinicId", "specialtyId"], raw: true });
-    room = await db.Room.create({ clinicId: prof.clinicId, specialtyId: prof.specialtyId, code: `BL${Date.now() % 1e6}`.slice(0, 8), name: "Phòng thử thu tiền", floor: "9", isActive: true });
+    const prof = await db.DoctorProfile.findOne({ where: { doctorId }, attributes: ["specialtyId"], raw: true });
+    room = await db.Room.create({ specialtyId: prof.specialtyId, code: `BL${Date.now() % 1e6}`.slice(0, 8), name: "Phòng thử thu tiền", floor: "9", isActive: true });
     undo.rooms.push(room.id);
     return room;
   };

@@ -31,14 +31,14 @@ test("tự check-in quá sớm bị chặn (TOO_EARLY), trong cửa sổ thì đ
     .find((x) => x.meta && x.meta.start && x.meta.start >= "07:00");
   assert.ok(slot, "cần khung giờ có meta.start");
   const slotStart = new Date(`${today}T${slot.meta.start}:00+07:00`).getTime();
-  const base = await db.DoctorProfile.findOne({ attributes: ["clinicId", "specialtyId", "priceId", "provinceId", "paymentId"], raw: true, order: [["doctorId", "ASC"]] });
+  const base = await db.DoctorProfile.findOne({ attributes: ["specialtyId", "priceId", "provinceId", "paymentId"], raw: true, order: [["doctorId", "ASC"]] });
   assert.ok(base);
   const created = { users: [], rooms: [], schedules: [] };
   try {
     const doc = await db.User.create({ email: `qtest-scdoc-${Date.now()}@example.com`, firstName: "BS", lastName: "SC", roleId: "R2", isActive: true, tokenVersion: 0 });
     created.users.push(doc.id);
-    await db.DoctorProfile.create({ doctorId: doc.id, clinicId: base.clinicId, specialtyId: base.specialtyId, priceId: base.priceId, provinceId: base.provinceId, paymentId: base.paymentId });
-    const room = await db.Room.create({ clinicId: base.clinicId, specialtyId: base.specialtyId, code: `QS${Date.now() % 100000}`, name: "Phòng test cửa sổ", isActive: true });
+    await db.DoctorProfile.create({ doctorId: doc.id, specialtyId: base.specialtyId, priceId: base.priceId, provinceId: base.provinceId, paymentId: base.paymentId });
+    const room = await db.Room.create({ specialtyId: base.specialtyId, code: `QS${Date.now() % 100000}`, name: "Phòng test cửa sổ", isActive: true });
     created.rooms.push(room.id);
     const sch = await db.Schedule.create({ doctorId: doc.id, workDate: today, timeType: slot.code, maxNumber: 5, currentNumber: 0, status: "available", roomId: room.id });
     created.schedules.push(sch.id);

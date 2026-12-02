@@ -27,17 +27,17 @@ const checkIn = handle(async (req) => {
 });
 const walkIn = handle(async (req) => {
   const b = req.body || {};
-  const ticket = await queue.createWalkIn({ doctorId: b.doctorId ? Number(b.doctorId) : null, specialtyId: b.specialtyId ? Number(b.specialtyId) : null, clinicId: b.clinicId ? Number(b.clinicId) : null, name: b.fullName || b.name, phone: b.phone, dateOfBirth: b.dateOfBirth, patientId: b.patientId ? Number(b.patientId) : null, priority: b.priority, actor: actorOf(req) });
+  const ticket = await queue.createWalkIn({ doctorId: b.doctorId ? Number(b.doctorId) : null, specialtyId: b.specialtyId ? Number(b.specialtyId) : null, name: b.fullName || b.name, phone: b.phone, dateOfBirth: b.dateOfBirth, patientId: b.patientId ? Number(b.patientId) : null, priority: b.priority, actor: actorOf(req) });
   audit.log({ req, action: "QUEUE_WALK_IN", resource: "queue-ticket", resourceId: ticket.id });
   return ticket;
 });
 const searchPatients = handle(async (req) => queue.searchPatients({ q: req.query.q, actor: actorOf(req) }));
 const suggestWalkIn = handle(async (req) =>
-  queue.suggestWalkInDoctors({ specialtyId: Number(req.query.specialtyId) || null, clinicId: Number(req.query.clinicId) || null, priority: req.query.priority || "NORMAL", actor: actorOf(req) }));
+  queue.suggestWalkInDoctors({ specialtyId: Number(req.query.specialtyId) || null, priority: req.query.priority || "NORMAL", actor: actorOf(req) }));
 const heatmap = handle(async (req) =>
-  analytics.getHeatmap({ date: req.query.date, clinicId: Number(req.query.clinicId) || null }));
+  analytics.getHeatmap({ date: req.query.date }));
 const stats = handle(async (req) =>
-  analytics.getStats({ from: req.query.from, to: req.query.to, clinicId: Number(req.query.clinicId) || null }));
+  analytics.getStats({ from: req.query.from, to: req.query.to }));
 const callNext = handle(async (req) => queue.callNext({ doctorId: (req.body || {}).doctorId, actor: actorOf(req) }));
 const call = handle(async (req) => queue.callTicket({ ticketId: idOf(req), actor: actorOf(req) }));
 const start = handle(async (req) => queue.startTicket({ ticketId: idOf(req), actor: actorOf(req) }));
@@ -77,7 +77,7 @@ const billWalkIn = handle(async (req) => {
 const myTickets = handle(async (req) => queue.getMyTickets({ userId: req.user.id }));
 const roomDisplay = handle(async (req) => queue.getRoomDisplay({ roomId: Number(req.params.roomId), date: req.query.date }));
 
-const listRooms = handle(async (req) => queue.listRooms({ clinicId: req.query.clinicId }));
+const listRooms = handle(async (req) => queue.listRooms());
 const createRoom = handle(async (req) => queue.createRoom(req.body || {}, actorOf(req)));
 const updateRoom = handle(async (req) => queue.updateRoom(idOf(req), req.body || {}, actorOf(req)));
 const assignRoom = handle(async (req) => queue.assignRoom(req.body || {}, actorOf(req)));

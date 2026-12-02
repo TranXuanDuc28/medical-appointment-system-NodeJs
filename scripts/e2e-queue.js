@@ -81,9 +81,9 @@ const waitFor = async (events, name, pred = () => true, ms = 4000) => {
 
   try {
     /* ---------- Dữ liệu nền ---------- */
-    const base = await db.DoctorProfile.findOne({ attributes: ["clinicId", "specialtyId", "priceId"], raw: true });
+    const base = await db.DoctorProfile.findOne({ attributes: ["specialtyId", "priceId"], raw: true });
     const doc = await mkUser("R2", "doctor");
-    await db.DoctorProfile.create({ doctorId: doc.id, specialtyId: base.specialtyId, clinicId: base.clinicId, priceId: base.priceId });
+    await db.DoctorProfile.create({ doctorId: doc.id, specialtyId: base.specialtyId, priceId: base.priceId });
     const admin = await mkUser("R1", "admin");
     const recep = await mkUser("R5", "recep");
     const tv = await mkUser("R8", "tv");
@@ -99,12 +99,12 @@ const waitFor = async (events, name, pred = () => true, ms = 4000) => {
     const T = await login(tv.email), P = await login(pat.email), P2 = await login(pat2.email);
 
     /* ---------- Phòng: chỉ admin (room:manage) ---------- */
-    check("lễ tân không tạo được phòng (403)", (await R.c.post("/api/queue/rooms", { clinicId: base.clinicId, code: "X", name: "x" })).status === 403);
-    const mkRoom = await A.c.post("/api/queue/rooms", { clinicId: base.clinicId, specialtyId: base.specialtyId, code: `E2EQ${stamp % 100000}`, name: "Phòng khám E2E", floor: "2" });
+    check("lễ tân không tạo được phòng (403)", (await R.c.post("/api/queue/rooms", { code: "X", name: "x" })).status === 403);
+    const mkRoom = await A.c.post("/api/queue/rooms", { specialtyId: base.specialtyId, code: `E2EQ${stamp % 100000}`, name: "Phòng khám E2E", floor: "2" });
     check("admin tạo phòng", mkRoom.body.errCode === 0 && mkRoom.body.data.id, mkRoom.body);
     const roomId = Number(mkRoom.body.data.id);
     cleanup.rooms.push(roomId);
-    const dup = await A.c.post("/api/queue/rooms", { clinicId: base.clinicId, code: mkRoom.body.data.code, name: "trùng" });
+    const dup = await A.c.post("/api/queue/rooms", { code: mkRoom.body.data.code, name: "trùng" });
     check("mã phòng trùng bị từ chối (409)", dup.status === 409, dup.body);
     const assign = await A.c.put("/api/queue/assign-room", { doctorId: doc.id, date: dateToMs(today), roomId });
     check("gán phòng cho bác sĩ hôm nay", assign.body.errCode === 0 && assign.body.data.updatedSlots === 2, assign.body);

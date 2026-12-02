@@ -21,9 +21,9 @@ const setup = async () => {
   const db = require("../src/models/index");
   const queue = require("../src/services/queue/queueService");
   const { todayDate } = require("../src/utils/dateKey");
-  const profile = await db.DoctorProfile.findOne({ attributes: ["doctorId", "clinicId", "specialtyId"], raw: true, order: [["doctorId", "ASC"]] });
+  const profile = await db.DoctorProfile.findOne({ attributes: ["doctorId", "specialtyId"], raw: true, order: [["doctorId", "ASC"]] });
   assert.ok(profile, "cần ít nhất 1 bác sĩ trong DB");
-  const room = await db.Room.create({ clinicId: profile.clinicId, specialtyId: profile.specialtyId, code: `AN${Date.now() % 100000}`, name: "Phòng vắng mặt", floor: "9", isActive: true });
+  const room = await db.Room.create({ specialtyId: profile.specialtyId, code: `AN${Date.now() % 100000}`, name: "Phòng vắng mặt", floor: "9", isActive: true });
   const mk = async (seq, o) =>
     db.Visit.create({
       patientProfileId: (await db.Patient.create({ fullName: `BN ${seq}` })).id,

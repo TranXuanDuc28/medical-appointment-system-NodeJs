@@ -6,7 +6,6 @@ module.exports = (sequelize, DataTypes) => {
     {
       doctorId: { type: DataTypes.BIGINT.UNSIGNED, primaryKey: true, autoIncrement: false },
       specialtyId: DataTypes.BIGINT.UNSIGNED,
-      clinicId: DataTypes.BIGINT.UNSIGNED,
       priceId: { type: DataTypes.STRING(32), field: "price_code" },
       provinceId: { type: DataTypes.STRING(32), field: "province_code" },
       paymentId: { type: DataTypes.STRING(32), field: "payment_code" },
@@ -19,7 +18,6 @@ module.exports = (sequelize, DataTypes) => {
     const ref = { targetKey: "keyMap", constraints: false };
     DoctorProfile.belongsTo(models.User, { foreignKey: "doctorId", as: "doctorData" });
     DoctorProfile.belongsTo(models.Specialty, { foreignKey: "specialtyId", as: "doctorSpecialty" });
-    DoctorProfile.belongsTo(models.Clinic, { foreignKey: "clinicId", as: "clinic" });
     DoctorProfile.belongsTo(models.AllCode, { foreignKey: "priceId", as: "priceTypeData", ...ref });
     DoctorProfile.belongsTo(models.AllCode, { foreignKey: "paymentId", as: "paymentTypeData", ...ref });
     DoctorProfile.belongsTo(models.AllCode, { foreignKey: "provinceId", as: "provinceTypeData", ...ref });

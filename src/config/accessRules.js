@@ -127,9 +127,8 @@ module.exports = {
     ["POST", "/api/create-new-specialty", [P.CONTENT_MANAGE]],
     ["GET", "/api/get-specialty", PUBLIC],
     ["GET", "/api/get-detail-specialty-by-id", PUBLIC],
-    ["POST", "/api/create-new-clinic", [P.CONTENT_MANAGE]],
-    ["GET", "/api/get-clinic", PUBLIC],
-    ["GET", "/api/get-detail-clinic-by-id", PUBLIC],
+    ["GET", "/api/hospital", PUBLIC],
+    ["PUT", "/api/hospital", [P.CONTENT_MANAGE]],
 
     // ---- Gói khám ----
     ["GET", "/api/packages/all", PUBLIC],

@@ -56,16 +56,15 @@ const parseRange = (from, to) => {
  * Hôm nay: kèm thời gian chờ dự kiến của người mới + màu. Ngày khác: chỉ số liệu đã diễn ra (không có màu).
  * @returns {{date, live, thresholds, summary, rooms[]}}
  */
-const getHeatmap = async ({ date, clinicId } = {}) => {
+const getHeatmap = async ({ date } = {}) => {
   const day = date ? msToDate(date) : todayDate();
   if (!day) throw new QueueError("BAD_REQUEST", "Ngày không hợp lệ (dùng YYYY-MM-DD)", 400);
   const live = day === todayDate();
   const th = thresholds();
 
   const rooms = await query(
-    `SELECT r.id, r.code, r.name, r.floor, r.clinic_id AS clinicId, r.specialty_id AS specialtyId
-       FROM rooms r WHERE r.is_active = 1 ${clinicId ? "AND r.clinic_id = ?" : ""} ORDER BY r.floor, r.code`,
-    clinicId ? [clinicId] : []
+    `SELECT r.id, r.code, r.name, r.floor, r.specialty_id AS specialtyId
+       FROM rooms r WHERE r.is_active = 1 ORDER BY r.floor, r.code`
   );
   if (!rooms.length) return { date: day, live, thresholds: th, summary: { GREEN: 0, YELLOW: 0, RED: 0, IDLE: 0 }, rooms: [] };
 
@@ -91,7 +90,7 @@ const getHeatmap = async ({ date, clinicId } = {}) => {
   const onDuty = new Map(); // roomId -> [candidate]
   if (live) {
     const queue = require("./queueService");
-    const candidates = await queue.loadWalkInCandidates({ clinicId: clinicId || undefined });
+    const candidates = await queue.loadWalkInCandidates();
     for (const c of candidates) {
       const k = Number(c.room.id);
       if (!onDuty.has(k)) onDuty.set(k, []);
@@ -121,7 +120,7 @@ const getHeatmap = async ({ date, clinicId } = {}) => {
     if (level) summary[level] += 1;
 
     return {
-      roomId: Number(r.id), code: r.code, name: r.name, floor: r.floor, clinicId: Number(r.clinicId), specialtyId: r.specialtyId ? Number(r.specialtyId) : null,
+      roomId: Number(r.id), code: r.code, name: r.name, floor: r.floor, specialtyId: r.specialtyId ? Number(r.specialtyId) : null,
       level, waitMin, waitBasis: basis,
       doctors: doctors.map((d) => ({ doctorId: d.doctorId, name: d.doctorName, waitMin: d.waitMin, waiting: d.waitingCount })),
       waiting, inService, done: num(a.done), noShow: num(a.noShow), cancelled: num(a.cancelled), total: num(a.total),
@@ -136,11 +135,10 @@ const getHeatmap = async ({ date, clinicId } = {}) => {
  * Thống kê theo khoảng ngày (tối đa 92 ngày).
  * noShowRate = vắng / (đã khám + vắng): chỉ tính các ca đã có kết cục.
  */
-const getStats = async ({ from, to, clinicId } = {}) => {
+const getStats = async ({ from, to } = {}) => {
   const range = parseRange(from, to);
-  const joinClinic = clinicId ? "JOIN rooms r ON r.id = t.room_id AND r.clinic_id = ?" : "";
-  const params = (extra = []) => [...(clinicId ? [clinicId] : []), range.from, range.to, ...extra];
-  const base = `FROM visits t ${joinClinic} WHERE t.visit_date BETWEEN ? AND ?`;
+  const params = (extra = []) => [range.from, range.to, ...extra];
+  const base = `FROM visits t WHERE t.visit_date BETWEEN ? AND ?`;
   const cols = (p = "t.") => `
       COUNT(*) AS total,
       SUM(${p}status = 'COMPLETED') AS done,

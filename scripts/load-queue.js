@@ -145,7 +145,7 @@ const waitUntil = async (fn, ms = 8000) => {
     }
 
     /* ---------- 1. Dựng dữ liệu ---------- */
-    const base = await db.DoctorProfile.findOne({ attributes: ["clinicId", "specialtyId", "priceId"], raw: true });
+    const base = await db.DoctorProfile.findOne({ attributes: ["specialtyId", "priceId"], raw: true });
     const today = todayDate();
     const pwd = bcrypt.hashSync("Test@12345", 8);
     const mkUser = async (role, tag) => {
@@ -157,8 +157,8 @@ const waitUntil = async (fn, ms = 8000) => {
     const doctors = [];
     for (let r = 0; r < ROOMS; r++) {
       const doc = await mkUser("R2", `doc${r}`);
-      await db.DoctorProfile.create({ doctorId: doc.id, specialtyId: base.specialtyId, clinicId: base.clinicId, priceId: base.priceId });
-      const room = await db.Room.create({ clinicId: base.clinicId, specialtyId: base.specialtyId, code: `LT${r}${stamp % 100000}`, name: `Phòng tải ${r}`, floor: "1", isActive: true });
+      await db.DoctorProfile.create({ doctorId: doc.id, specialtyId: base.specialtyId, priceId: base.priceId });
+      const room = await db.Room.create({ specialtyId: base.specialtyId, code: `LT${r}${stamp % 100000}`, name: `Phòng tải ${r}`, floor: "1", isActive: true });
       cleanup.rooms.push(room.id);
       for (const tc of ["T2", "T3", "T5", "T6"]) {
         const s = await db.Schedule.create({ doctorId: doc.id, workDate: today, timeType: tc, maxNumber: 999, currentNumber: 0, status: "available", roomId: room.id });
