@@ -81,15 +81,15 @@ const setup = async () => {
   const { todayDate, dateToMs } = require("../src/utils/dateKey");
 
   // Bác sĩ RIÊNG của bài test (không đụng bác sĩ/lịch/phòng của dữ liệu demo); hồ sơ chuyên môn sao từ một bác sĩ có sẵn
-  const base = await db.DoctorProfile.findOne({ attributes: ["clinicId", "specialtyId", "priceId", "provinceId", "paymentId"], raw: true, order: [["doctorId", "ASC"]] });
+  const base = await db.DoctorProfile.findOne({ attributes: ["specialtyId", "priceId", "provinceId", "paymentId"], raw: true, order: [["doctorId", "ASC"]] });
   assert.ok(base);
   const created = { rooms: [], schedules: [], users: [] };
   const doctors = [];
   for (let i = 0; i < 2; i++) {
     const user = await db.User.create({ email: `aitest-doc${i}-${Date.now()}@example.com`, firstName: "BS", lastName: `AI${i}`, roleId: "R2", isActive: true, tokenVersion: 0 });
     created.users.push(user.id);
-    await db.DoctorProfile.create({ doctorId: user.id, clinicId: base.clinicId, specialtyId: base.specialtyId, priceId: base.priceId, provinceId: base.provinceId, paymentId: base.paymentId });
-    const room = await db.Room.create({ clinicId: base.clinicId, specialtyId: base.specialtyId, code: `AI${i}${Date.now() % 100000}`, name: `Phòng AI ${i}`, isActive: true });
+    await db.DoctorProfile.create({ doctorId: user.id, specialtyId: base.specialtyId, priceId: base.priceId, provinceId: base.provinceId, paymentId: base.paymentId });
+    const room = await db.Room.create({ specialtyId: base.specialtyId, code: `AI${i}${Date.now() % 100000}`, name: `Phòng AI ${i}`, isActive: true });
     created.rooms.push(room.id);
     doctors.push({ id: Number(user.id), specialtyId: Number(base.specialtyId), room, actor: { id: Number(user.id), permissions: new Set(DEFAULT_ROLE_PERMISSIONS.R2) } });
   }

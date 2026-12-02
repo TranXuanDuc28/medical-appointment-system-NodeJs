@@ -25,8 +25,8 @@ const assert = require("node:assert/strict");
     console.log("triage:", t.urgency, "|", t.recommendation, "|", (t.predictions || []).slice(0, 2).map((p) => `${p.specialty_vi}(${p.probability})`).join(", "));
     assert.ok(["EMERGENCY", "URGENT"].includes(t.urgency), "ca đau ngực khó thở phải được cảnh báo khẩn");
 
-    const p = await db.DoctorProfile.findOne({ attributes: ["doctorId", "clinicId", "specialtyId"], raw: true, order: [["doctorId", "ASC"]] });
-    const room = await db.Room.create({ clinicId: p.clinicId, specialtyId: p.specialtyId, code: `AI${Date.now() % 1000000}`, name: "Phòng AI e2e", isActive: true });
+    const p = await db.DoctorProfile.findOne({ attributes: ["doctorId", "specialtyId"], raw: true, order: [["doctorId", "ASC"]] });
+    const room = await db.Room.create({ specialtyId: p.specialtyId, code: `AI${Date.now() % 1000000}`, name: "Phòng AI e2e", isActive: true });
     created.rooms.push(room.id);
     const staff = await db.User.create({ email: `aitest-e2e-${Date.now()}@example.com`, firstName: "E", lastName: "2E", roleId: "R5", isActive: true, tokenVersion: 0 });
     created.users.push(staff.id);

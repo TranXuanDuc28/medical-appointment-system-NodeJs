@@ -52,7 +52,7 @@ class Client {
     ["/api/allcode?type=TIME", "allcode TIME"],
     ["/api/allcode?type=ROLE", "allcode ROLE"],
     ["/api/get-specialty", "specialty"],
-    ["/api/get-clinic", "clinic"],
+    ["/api/hospital?lang=vi", "hospital"],
     ["/api/get_all_doctor", "all doctor"],
     ["/api/top-doctor-home?limit=5&lang=vi", "top doctor"],
     ["/api/get-handbook?lang=vi", "handbook"],

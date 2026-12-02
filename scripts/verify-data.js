@@ -33,6 +33,23 @@ const METRICS = {
   users_by_role: { v2: () => kv("SELECT role_code k, COUNT(*) n FROM users WHERE deleted_at IS NULL GROUP BY role_code") },
   doctors: { v2: () => one("SELECT COUNT(*) FROM doctor_profiles") },
   rooms: { v2: () => one("SELECT COUNT(*) FROM rooms") },
+  rooms_active: { v2: () => one("SELECT COUNT(*) FROM rooms WHERE is_active = 1") },
+  doctors_by_specialty: { v2: () => kv("SELECT specialty_id k, COUNT(*) n FROM doctor_profiles GROUP BY specialty_id") },
+  /** Nội dung giới thiệu bệnh viện. Trước pha 6b: phòng khám được giữ (nhiều phòng+bác sĩ nhất, hoà thì id nhỏ nhất); từ 6b: hospital_profile. */
+  hospital_content: {
+    v2: async () => {
+      const shape = (r) => ({ present: r.length ? 1 : 0, translations: r.length ? Number(r[0].tr) : 0, name_vi_len: r.length ? Number(r[0].nl || 0) : 0, content_len: r.length ? Number(r[0].cl || 0) : 0, phone_len: r.length ? Number(r[0].pl || 0) : 0 });
+      if (await hasTable("hospital_profile")) {
+        return shape(await rows(`SELECT (SELECT COUNT(*) FROM hospital_profile_translations) tr,
+          (SELECT LENGTH(name) FROM hospital_profile_translations WHERE lang = 'vi') nl,
+          (SELECT SUM(COALESCE(LENGTH(content_html),0)) FROM hospital_profile_translations) cl, LENGTH(h.phone_number) pl FROM hospital_profile h`));
+      }
+      return shape(await rows(`SELECT (SELECT COUNT(*) FROM clinic_translations t WHERE t.clinic_id = c.id) tr,
+          (SELECT LENGTH(name) FROM clinic_translations t WHERE t.clinic_id = c.id AND lang = 'vi') nl,
+          (SELECT SUM(COALESCE(LENGTH(content_html),0)) FROM clinic_translations t WHERE t.clinic_id = c.id) cl, LENGTH(c.phone_number) pl
+          FROM clinics c ORDER BY (SELECT COUNT(*) FROM rooms r WHERE r.clinic_id = c.id) + (SELECT COUNT(*) FROM doctor_profiles d WHERE d.clinic_id = c.id) DESC, c.id ASC LIMIT 1`));
+    },
+  },
   /** Người được khám: hồ sơ bệnh nhân (chưa xoá) + mỗi người vãng lai phân biệt theo (tên, SĐT). v3: bảng patients. */
   patients: {
     v2: async () => {

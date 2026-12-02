@@ -5,7 +5,7 @@ import userController from "../controllers/userController";
 import doctorController from "../controllers/doctorControllers";
 import patientController from "../controllers/patientController";
 import specialtyController from "../controllers/specialtyController";
-import clinicController from "../controllers/clinicController";
+import hospitalController from "../controllers/hospitalController";
 import medicineController from "../controllers/medicineController";
 import chatController from "../controllers/chatController";
 import packageController from "../controllers/packageController";
@@ -221,17 +221,12 @@ let initWebRoutes = (app) => {
     cacheMiddleware(600),
     specialtyController.getDetailSpecialtyById
   );
-  // Clinic routes
-  router.post("/api/create-new-clinic", (req, res, next) => {
-    invalidateCache(["/api/get-clinic", "/api/get-detail-clinic-by-id"]);
+  // Bệnh viện (một cơ sở duy nhất; v3 pha 6b thay cho danh sách phòng khám)
+  router.get("/api/hospital", cacheMiddleware(600), hospitalController.getHospital);
+  router.put("/api/hospital", (req, res, next) => {
+    invalidateCache(["/api/hospital"]);
     next();
-  }, clinicController.createClinic);
-  router.get("/api/get-clinic", cacheMiddleware(600), clinicController.getAllClinic);
-  router.get(
-    "/api/get-detail-clinic-by-id",
-    cacheMiddleware(600),
-    clinicController.getDetailClinicById
-  );
+  }, hospitalController.saveHospital);
   // Patient routes
   router.get(
     "/api/get-list-patient-for-doctor",

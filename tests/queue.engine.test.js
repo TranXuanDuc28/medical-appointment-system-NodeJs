@@ -27,7 +27,7 @@ const setup = async () => {
 
   // Dùng BÁC SĨ RIÊNG của bài test (không đụng bác sĩ/lịch/phòng của dữ liệu demo) nên chạy được cả trên DB đã seed demo:
   // hồ sơ chuyên môn sao từ một bác sĩ có sẵn (cần chuyên khoa/phòng khám/mã giá hợp lệ), lịch hôm nay gắn thẳng vào phòng test.
-  const base = await db.DoctorProfile.findOne({ attributes: ["clinicId", "specialtyId", "priceId", "provinceId", "paymentId"], raw: true, order: [["doctorId", "ASC"]] });
+  const base = await db.DoctorProfile.findOne({ attributes: ["specialtyId", "priceId", "provinceId", "paymentId"], raw: true, order: [["doctorId", "ASC"]] });
   assert.ok(base, "cần ít nhất 1 bác sĩ có hồ sơ trong DB để lấy chuyên khoa/phòng khám");
   const created = { rooms: [], schedules: [], users: [] };
 
@@ -35,8 +35,8 @@ const setup = async () => {
   for (let i = 0; i < 2; i++) {
     const user = await db.User.create({ email: `qtest-doc${i}-${Date.now()}@example.com`, firstName: "BS", lastName: `Test${i}`, roleId: "R2", isActive: true, tokenVersion: 0 });
     created.users.push(user.id);
-    await db.DoctorProfile.create({ doctorId: user.id, clinicId: base.clinicId, specialtyId: base.specialtyId, priceId: base.priceId, provinceId: base.provinceId, paymentId: base.paymentId });
-    const room = await db.Room.create({ clinicId: base.clinicId, specialtyId: base.specialtyId, code: `QT${i}${Date.now() % 100000}`, name: `Phòng test ${i}`, isActive: true });
+    await db.DoctorProfile.create({ doctorId: user.id, specialtyId: base.specialtyId, priceId: base.priceId, provinceId: base.provinceId, paymentId: base.paymentId });
+    const room = await db.Room.create({ specialtyId: base.specialtyId, code: `QT${i}${Date.now() % 100000}`, name: `Phòng test ${i}`, isActive: true });
     created.rooms.push(room.id);
     doctors.push({
       id: Number(user.id), room,

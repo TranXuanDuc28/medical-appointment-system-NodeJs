@@ -26,7 +26,6 @@ const doctorInforOf = (profile, tr, lang) => {
     id: p.doctorId,
     doctorId: p.doctorId,
     specialtyId: p.specialtyId,
-    clinicId: p.clinicId,
     priceId: p.priceId,
     provinceId: p.provinceId,
     paymentId: p.paymentId,

@@ -32,11 +32,11 @@ const setup = async () => {
   const created = { users: [], bookings: [], schedules: [] };
   const fx = require("./helpers/billing")(db);
 
-  const base = await db.DoctorProfile.findOne({ attributes: ["clinicId", "specialtyId", "priceId", "provinceId", "paymentId"], raw: true, order: [["doctorId", "ASC"]] });
+  const base = await db.DoctorProfile.findOne({ attributes: ["specialtyId", "priceId", "provinceId", "paymentId"], raw: true, order: [["doctorId", "ASC"]] });
   assert.ok(base, "cần ít nhất 1 bác sĩ có hồ sơ để sao chuyên khoa/giá");
   const doctor = await db.User.create({ email: `legtest-doc-${Date.now()}@example.com`, firstName: "BS", lastName: "Legacy", roleId: "R2", isActive: true, tokenVersion: 0 });
   created.users.push(doctor.id);
-  await db.DoctorProfile.create({ doctorId: doctor.id, clinicId: base.clinicId, specialtyId: base.specialtyId, priceId: base.priceId, provinceId: base.provinceId, paymentId: base.paymentId });
+  await db.DoctorProfile.create({ doctorId: doctor.id, specialtyId: base.specialtyId, priceId: base.priceId, provinceId: base.provinceId, paymentId: base.paymentId });
 
   await db.DoctorProfileTranslation.create({ doctorId: doctor.id, lang: "vi", clinicName: "Phòng khám test", clinicAddress: "Đà Nẵng", note: "legacy", description: "legacy" });
   let n = 0;

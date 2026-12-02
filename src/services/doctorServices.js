@@ -176,8 +176,6 @@ let checkRequiredFields = (inputData) => {
     "selectedPrice",
     "selectedPayment",
     "selectedProvince",
-    "nameClinic",
-    "addressClinic",
     "note",
   ];
   let isValid = true;
@@ -194,7 +192,8 @@ let checkRequiredFields = (inputData) => {
 
 /**
  * Lưu hồ sơ bác sĩ: DoctorProfile (1 dòng/bác sĩ, thuộc tính dùng chung) + DoctorProfileTranslation (1 dòng/ngôn ngữ).
- * Cả CREATE lẫn UPDATE đều là upsert. specialtyId/clinicId là NOT NULL ở DB: khi tạo mới bắt buộc có, khi cập nhật bỏ trống thì giữ giá trị cũ.
+ * Cả CREATE lẫn UPDATE đều là upsert. specialtyId là NOT NULL ở DB: khi tạo mới bắt buộc có, khi cập nhật bỏ trống thì giữ giá trị cũ.
+ * Từ v3 pha 6b chỉ có một bệnh viện nên không còn clinicId; nameClinic/addressClinic chỉ là chữ ghi chú địa điểm khám riêng của bác sĩ (tuỳ chọn).
  */
 let saveDetailInforDoctor = async (rawInput) => {
   const inputData = normalizeDoctorInput(rawInput || {});
@@ -223,13 +222,10 @@ let saveDetailInforDoctor = async (rawInput) => {
       });
 
       const specialtyId = !blank(inputData.specialtyId) ? inputData.specialtyId : profile ? profile.specialtyId : null;
-      const clinicId = !blank(inputData.clinicId) ? inputData.clinicId : profile ? profile.clinicId : null;
       if (blank(specialtyId)) return { errCode: 1, errMessage: "Missing parameter:specialtyId" };
-      if (blank(clinicId)) return { errCode: 1, errMessage: "Missing parameter:clinicId" };
 
       const profileValues = {
         specialtyId,
-        clinicId,
         priceId: inputData.selectedPrice,
         provinceId: inputData.selectedProvince,
         paymentId: inputData.selectedPayment,
@@ -264,7 +260,7 @@ let saveDetailInforDoctor = async (rawInput) => {
     });
   } catch (e) {
     if (e && (e.name === "SequelizeForeignKeyConstraintError" || e.name === "SequelizeUniqueConstraintError")) {
-      return { errCode: 1, errMessage: "Invalid reference (specialty/clinic/price/province/payment)" };
+      return { errCode: 1, errMessage: "Invalid reference (specialty/price/province/payment)" };
     }
     throw e;
   }

@@ -14,8 +14,8 @@ const GROUPS = [
   ["Hàng đợi và lượt khám", ["visits", "visit_calls", "queue_counters", "queue_events", "priority_reasons", "rooms"]],
   ["Khám bệnh, hoá đơn, thanh toán", ["encounters", "prescription_items", "medicines", "invoices", "invoice_items", "payments"]],
   ["AI và dự đoán thời gian chờ", ["ai_predictions", "ml_model_versions", "symptom_intakes", "health_assessments"]],
-  ["Danh mục, nội dung giới thiệu", ["reference_codes", "specialties", "specialty_translations", "clinics", "clinic_translations", "facilities", "doctor_profiles", "doctor_profile_translations", "packages", "handbooks", "handbook_translations", "feedbacks", "questions", "question_options", "category_questions"]],
-  ["Lưu trữ dữ liệu cũ", ["legacy_medical_records"]],
+  ["Danh mục, nội dung giới thiệu", ["reference_codes", "specialties", "specialty_translations", "hospital_profile", "hospital_profile_translations", "facilities", "doctor_profiles", "doctor_profile_translations", "packages", "handbooks", "handbook_translations", "feedbacks", "questions", "question_options", "category_questions"]],
+  ["Lưu trữ dữ liệu cũ", ["legacy_medical_records", "legacy_clinics", "legacy_clinic_translations", "legacy_clinic_links"]],
 ];
 
 (async () => {

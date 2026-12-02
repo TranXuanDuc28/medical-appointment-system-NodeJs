@@ -49,15 +49,11 @@ const dayStr = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDate
 (async () => {
   const out = { accounts: [] };
   try {
-    // Phòng khám
-    const found = await db.Clinic_Translation.findOne({ where: { name: "Bệnh viện Demo", lang: "vi" }, raw: true });
-    let clinicId;
-    if (found) clinicId = Number(found.clinicId);
-    else {
-      const c = await db.Clinic.create({ phoneNumber: "0236 000 0000", isActive: true });
-      clinicId = Number(c.id);
-      await db.Clinic_Translation.create({ clinicId, lang: "vi", name: "Bệnh viện Demo", address: "Đà Nẵng", description: "Dữ liệu demo" });
-      await db.Clinic_Translation.create({ clinicId, lang: "en", name: "Demo Hospital", address: "Da Nang", description: "Demo data" });
+    // Bệnh viện (một cơ sở duy nhất, id = 1). Đã có thì giữ nguyên nội dung quản trị viên đã sửa.
+    if (!(await db.HospitalProfile.findOne({ where: { id: 1 }, raw: true }))) {
+      await db.HospitalProfile.create({ id: 1, phoneNumber: "0236 000 0000", isActive: true });
+      await db.HospitalProfileTranslation.create({ hospitalId: 1, lang: "vi", name: "Bệnh viện Demo", address: "Đà Nẵng", description: "Dữ liệu demo" });
+      await db.HospitalProfileTranslation.create({ hospitalId: 1, lang: "en", name: "Demo Hospital", address: "Da Nang", description: "Demo data" });
     }
 
     const today = todayDate();
@@ -71,13 +67,13 @@ const dayStr = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDate
         await db.Specialty_Translation.create({ specialtyId, lang: "vi", name: sp.vi, description: sp.vi });
         await db.Specialty_Translation.create({ specialtyId, lang: "en", name: sp.en, description: sp.en });
       }
-      let room = await db.Room.findOne({ where: { clinicId, code: sp.room }, raw: false });
-      if (!room) room = await db.Room.create({ clinicId, specialtyId, code: sp.room, name: `Phòng khám ${sp.vi}`, floor: "1", isActive: true });
+      let room = await db.Room.findOne({ where: { code: sp.room }, raw: false });
+      if (!room) room = await db.Room.create({ specialtyId, code: sp.room, name: `Phòng khám ${sp.vi}`, floor: "1", isActive: true });
 
       const doctorId = await upsertUser({ ...sp.doctor, role: "R2" });
       const prof = await db.DoctorProfile.findOne({ where: { doctorId }, raw: true });
-      if (!prof) await db.DoctorProfile.create({ doctorId, specialtyId, clinicId, priceId: "PRI1", yearsOfExperience: 10, bookingCount: 0 });
-      else await db.DoctorProfile.update({ specialtyId, clinicId }, { where: { doctorId } });
+      if (!prof) await db.DoctorProfile.create({ doctorId, specialtyId, priceId: "PRI1", yearsOfExperience: 10, bookingCount: 0 });
+      else await db.DoctorProfile.update({ specialtyId }, { where: { doctorId } });
       sp.doctorId = doctorId;
       out.accounts.push({ email: sp.doctor.email, role: "R2 (bác sĩ)", extra: sp.vi });
 

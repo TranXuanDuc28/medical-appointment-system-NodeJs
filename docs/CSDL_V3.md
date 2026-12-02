@@ -1,8 +1,8 @@
 # Cơ sở dữ liệu v3 (sinh tự động từ schema thật)
 
-> Tệp này do `scripts/gen-schema-doc.js` sinh từ `information_schema` của CSDL `clinic_queue` sau 13 migration (mới nhất: `20261213000000-app-settings.js`). **Đừng sửa tay**; chạy lại script sau mỗi migration. Lý do thiết kế xem `THIET_KE_V3.md`.
+> Tệp này do `scripts/gen-schema-doc.js` sinh từ `information_schema` của CSDL `clinic_queue` sau 14 migration (mới nhất: `20261214000000-hospital.js`). **Đừng sửa tay**; chạy lại script sau mỗi migration. Lý do thiết kế xem `THIET_KE_V3.md`.
 
-- Số bảng: **47** (không tính `SequelizeMeta`); khoá ngoại: **69**; ràng buộc CHECK: **30**.
+- Số bảng: **50** (không tính `SequelizeMeta`); khoá ngoại: **67**; ràng buộc CHECK: **31**.
 - Tên cột trong CSDL là snake_case; mã nguồn JS giữ tên cũ (ticket, timeType, bookingId…) qua ánh xạ `field` của Sequelize.
 
 ## 1. Sơ đồ quan hệ (ER) — mọi khoá ngoại thật
@@ -47,7 +47,6 @@ erDiagram
   rooms ||--o{ queue_counters : "room_id"
   users |o--o{ queue_events : "actor_user_id"
   visits ||--o{ queue_events : "visit_id"
-  clinics ||--o{ rooms : "clinic_id"
   specialties |o--o{ rooms : "specialty_id"
   users |o--o{ visit_calls : "called_by"
   visits ||--o{ visit_calls : "visit_id"
@@ -91,9 +90,7 @@ erDiagram
 
 ```mermaid
 erDiagram
-  clinics ||--o{ clinic_translations : "clinic_id"
   doctor_profiles ||--o{ doctor_profile_translations : "doctor_id"
-  clinics ||--o{ doctor_profiles : "clinic_id"
   users ||--o{ doctor_profiles : "doctor_id"
   reference_codes |o--o{ doctor_profiles : "payment_code"
   reference_codes ||--o{ doctor_profiles : "price_code"
@@ -101,6 +98,7 @@ erDiagram
   specialties ||--o{ doctor_profiles : "specialty_id"
   appointments ||--o{ feedbacks : "booking_id"
   handbooks ||--o{ handbook_translations : "handbook_id"
+  hospital_profile ||--o{ hospital_profile_translations : "hospital_id"
   facilities ||--o{ packages : "facility_id"
   specialties |o--o{ packages : "specialty_id"
   questions ||--o{ question_options : "question_id"
@@ -478,7 +476,6 @@ erDiagram
 | Cột | Kiểu | Null | Mặc định | Ghi chú |
 |---|---|---|---|---|
 | `id` | bigint unsigned | không |  | PK; tự tăng |
-| `clinic_id` | bigint unsigned | không |  |  |
 | `specialty_id` | bigint unsigned | có |  |  |
 | `code` | varchar(32) | không |  |  |
 | `name` | varchar(100) | không |  |  |
@@ -487,9 +484,8 @@ erDiagram
 | `created_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
 | `updated_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
 
-- FK `clinic_id` → `clinics(id)` (xoá: CASCADE)
 - FK `specialty_id` → `specialties(id)` (xoá: SET NULL)
-- UNIQUE `uq_rooms_code` (clinic_id,code)
+- UNIQUE `uq_rooms_code` (code)
 
 ### Khám bệnh, hoá đơn, thanh toán
 
@@ -727,23 +723,25 @@ erDiagram
 - UNIQUE `uq_specialty_translations` (specialty_id,lang)
 - CHECK `chk_specialty_translations_lang`: `(`lang` in (_utf8mb4\'vi\',_utf8mb4\'en\'))`
 
-#### `clinics`
+#### `hospital_profile`
 
 | Cột | Kiểu | Null | Mặc định | Ghi chú |
 |---|---|---|---|---|
-| `id` | bigint unsigned | không |  | PK; tự tăng |
+| `id` | tinyint unsigned | không | 1 | PK |
 | `image` | longblob | có |  |  |
 | `phone_number` | varchar(32) | có |  |  |
 | `is_active` | tinyint(1) | không | 1 |  |
 | `created_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
 | `updated_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
 
-#### `clinic_translations`
+- CHECK `chk_hospital_profile_single`: `(`id` = 1)`
+
+#### `hospital_profile_translations`
 
 | Cột | Kiểu | Null | Mặc định | Ghi chú |
 |---|---|---|---|---|
 | `id` | bigint unsigned | không |  | PK; tự tăng |
-| `clinic_id` | bigint unsigned | không |  |  |
+| `hospital_id` | tinyint unsigned | không | 1 |  |
 | `lang` | char(2) | không |  |  |
 | `name` | varchar(255) | không |  |  |
 | `address` | varchar(255) | có |  |  |
@@ -753,9 +751,9 @@ erDiagram
 | `created_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
 | `updated_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
 
-- FK `clinic_id` → `clinics(id)` (xoá: CASCADE)
-- UNIQUE `uq_clinic_translations` (clinic_id,lang)
-- CHECK `chk_clinic_translations_lang`: `(`lang` in (_utf8mb4\'vi\',_utf8mb4\'en\'))`
+- FK `hospital_id` → `hospital_profile(id)` (xoá: CASCADE)
+- UNIQUE `uq_hospital_translations` (hospital_id,lang)
+- CHECK `chk_hospital_translations_lang`: `(`lang` in (_utf8mb4\'vi\',_utf8mb4\'en\'))`
 
 #### `facilities`
 
@@ -796,7 +794,6 @@ erDiagram
 |---|---|---|---|---|
 | `doctor_id` | bigint unsigned | không |  | PK; = users.id của bác sĩ |
 | `specialty_id` | bigint unsigned | không |  |  |
-| `clinic_id` | bigint unsigned | không |  |  |
 | `price_code` | varchar(32) | không |  |  |
 | `province_code` | varchar(32) | có |  |  |
 | `payment_code` | varchar(32) | có |  |  |
@@ -805,7 +802,6 @@ erDiagram
 | `created_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
 | `updated_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
 
-- FK `clinic_id` → `clinics(id)` (xoá: RESTRICT)
 - FK `doctor_id` → `users(id)` (xoá: CASCADE)
 - FK `payment_code` → `reference_codes(code)` (xoá: SET NULL)
 - FK `price_code` → `reference_codes(code)` (xoá: NO ACTION)
@@ -975,6 +971,42 @@ erDiagram
 - FK `patient_profile_id` → `patients(id)` (xoá: SET NULL)
 - UNIQUE `uq_medical_records_booking` (booking_id)
 
+#### `legacy_clinics`
+
+| Cột | Kiểu | Null | Mặc định | Ghi chú |
+|---|---|---|---|---|
+| `id` | bigint unsigned | không |  | PK |
+| `image` | longblob | có |  |  |
+| `phone_number` | varchar(32) | có |  |  |
+| `is_active` | tinyint(1) | không | 1 |  |
+| `created_at` | datetime | có |  |  |
+| `updated_at` | datetime | có |  |  |
+| `kept` | tinyint(1) | không | 0 |  |
+
+#### `legacy_clinic_translations`
+
+| Cột | Kiểu | Null | Mặc định | Ghi chú |
+|---|---|---|---|---|
+| `id` | bigint unsigned | không |  | PK |
+| `clinic_id` | bigint unsigned | không |  |  |
+| `lang` | char(2) | không |  |  |
+| `name` | varchar(255) | không |  |  |
+| `address` | varchar(255) | có |  |  |
+| `description` | mediumtext | có |  |  |
+| `content_markdown` | mediumtext | có |  |  |
+| `content_html` | mediumtext | có |  |  |
+| `created_at` | datetime | có |  |  |
+| `updated_at` | datetime | có |  |  |
+
+#### `legacy_clinic_links`
+
+| Cột | Kiểu | Null | Mặc định | Ghi chú |
+|---|---|---|---|---|
+| `table_name` | varchar(32) | không |  | PK |
+| `row_id` | bigint unsigned | không |  | PK |
+| `clinic_id` | bigint unsigned | không |  |  |
+| `old_code` | varchar(32) | có |  |  |
+
 ## 3. Danh sách migration đã áp dụng
 
 - `20261201000000-baseline-schema.js`
@@ -990,3 +1022,4 @@ erDiagram
 - `20261211000000-encounters.js`
 - `20261212000000-slots.js`
 - `20261213000000-app-settings.js`
+- `20261214000000-hospital.js`
