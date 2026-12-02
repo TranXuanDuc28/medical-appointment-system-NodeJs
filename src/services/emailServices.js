@@ -35,7 +35,7 @@ let getBodyHTMLEmail = (dataSend) => {
   if (dataSend.language === "vi") {
     result = `
     <h3>Xin chào ${dataSend.patientName}!</h3>
-    <p>Bạn nhận được email này vì đã đặt bệnh online trên Booking care</p>
+    <p>Bạn nhận được email này vì đã đặt lịch khám online trên Life Care</p>
     <p>Thông tin đăt lịch khám bệnh</p>
     <div><b>Thời gian: ${dataSend.time}</b>
     </div>
@@ -51,7 +51,7 @@ let getBodyHTMLEmail = (dataSend) => {
   if (dataSend.language === "en") {
     result = `
         <h3>Dear ${dataSend.patientName}!</h3>
-    <p>You received this email because you booked an appointment online on Booking care.</p>
+    <p>You received this email because you booked an appointment online on Life Care.</p>
     <p>Information to schedule appointment</p>
     <div><b>Time: ${dataSend.time}</b>
     </div>
@@ -98,7 +98,7 @@ let getBodyHTMLEmailRemedy = (dataSend) => {
   if (dataSend.language === "vi") {
     result = `
       <h3>Xin chào ${dataSend.patientInfo?.fullName || "Quý khách"}!</h3>
-      <p>Bạn nhận được email này vì đã hoàn thành buổi khám bệnh trên hệ thống Booking Care.</p>
+      <p>Bạn nhận được email này vì đã hoàn thành buổi khám bệnh trên hệ thống Life Care.</p>
       <p><b>Chi tiết kết quả & Chi phí khám chữa bệnh:</b></p>
       <div><b>Thời gian khám:</b> ${dataSend.time}</div>
       <div><b>Bác sĩ khám:</b> ${dataSend.doctorName}</div>
@@ -114,7 +114,7 @@ let getBodyHTMLEmailRemedy = (dataSend) => {
   } else {
     result = `
       <h3>Dear ${dataSend.patientInfo?.fullName || "Valued Patient"}!</h3>
-      <p>You received this email because you completed a medical appointment on Booking Care.</p>
+      <p>You received this email because you completed a medical appointment on Life Care.</p>
       <p><b>Medical Examination & Bill Details:</b></p>
       <div><b>Time:</b> ${dataSend.time}</div>
       <div><b>Doctor:</b> ${dataSend.doctorName}</div>
@@ -222,7 +222,7 @@ let getBodyHTMLEmailPayment = (dataSend) => {
   if (dataSend.language === "vi") {
     result = `
     <h3>Xin chào ${dataSend.patientName}!</h3>
-    <p>Bạn đã thanh toán thành công về chí phí tại Booking care</p>
+    <p>Bạn đã thanh toán thành công chi phí khám bệnh tại Life Care</p>
     <p>Thông tin thanh toán</p>
     <div><b>Thời gian: ${dataSend.time}</b>
     </div>
