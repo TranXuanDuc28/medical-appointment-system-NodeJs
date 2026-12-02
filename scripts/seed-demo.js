@@ -118,7 +118,6 @@ const dayStr = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDate
         code: `DEMO${String(patientId).padStart(4, "0")}${timeType}`.slice(0, 16), doctorId: doc.doctorId, workDate: today, timeType,
         bookedByUserId: patientId, patientId: profile ? profile.id : null, statusId: "S2", source: "ONLINE", symptoms: "Demo",
       });
-      await db.Schedule.increment({ currentNumber: 1 }, { where: { doctorId: doc.doctorId, workDate: today, timeType } });
     };
     // Chọn khung giờ theo ca hiện tại (giờ Việt Nam) để check-in demo luôn rơi đúng ca, số thứ tự không lệch ca với bệnh nhân vãng lai
     const vnHour = Number(new Date().toLocaleString("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", hour12: false }));

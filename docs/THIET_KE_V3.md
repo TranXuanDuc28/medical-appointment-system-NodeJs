@@ -254,3 +254,21 @@ Migration `20261211000000-encounters` (hoàn tác được).
 - `RUN_DB_TESTS=1 npm test`: 130/131. Test duy nhất lỗi (`getHeatmap`, analytics) **phụ thuộc giờ trong ngày**, không do pha này: dữ liệu demo có lịch hẹn khung T2 hôm nay; khi khung đã bắt đầu mà chưa check-in, hệ thống cộng 3 phút "dự kiến đến" nên phòng trống không còn waitMin = 0. Hủy lịch demo hôm nay rồi chạy lại: 7/7 đạt. Cần sửa test cho độc lập với giờ (việc riêng).
 - E2E API 120 đạt, trình duyệt 70 đạt (E2E trình duyệt nay đi qua hộp thoại hoàn thành ca khám).
 - Test mới: hoàn thành kèm bệnh án (ghi cùng giao dịch, từ chối dữ liệu sai, lưu lại không trùng, giữ PDF, ràng buộc CSDL) và lịch sử khám (dạng cũ + bệnh án cũ không gắn lịch hẹn).
+
+### Pha 2 — khung giờ có cấu trúc, slot không cột đếm (XONG 02/12)
+Migration `20261212000000-slots` (hoàn tác được).
+
+**Mô hình:** `time_slots` (T1..T8 với giờ bắt đầu/kết thúc kiểu `TIME`, ca, `CHECK start < end`; thay JSON `meta` trong `reference_codes`). `schedules` đổi tên `appointment_slots`: **bỏ `current_patients` và trạng thái `booked`** (suy ra từ số lịch hẹn đang giữ chỗ), `max_patients` → `capacity`, `closed` → `is_closed`, khung giờ tham chiếu `time_slots`. Seeder `reference-codes` đồng bộ `time_slots` cho CSDL tạo mới.
+
+**Lệch có chủ đích so với bản thiết kế gốc (đã cân nhắc):**
+- Không thêm `appointments.slot_id`: khoá ngoại ghép (`doctor_id, work_date, time_code`) đã bảo đảm toàn vẹn; khoá thay thế chỉ buộc sửa mọi chỗ tạo lịch hẹn mà không thêm bảo đảm nào.
+- `time_slots` dùng chính **mã** (T1..T8) làm khoá thay vì `id` thay thế: mã ổn định và đã là từ vựng của API/khoá ngoại ở mọi nơi.
+
+**Hành vi:** việc đặt lịch vẫn khoá dòng slot rồi đếm lịch hẹn giữ chỗ trong cùng giao dịch (không còn ghi lại bộ đếm). Slot **đã đóng nay thật sự không đặt được** (trước đây trạng thái `closed` chưa bao giờ được bookingService kiểm tra). API danh sách slot của bác sĩ vẫn trả `status`/`currentNumber`/`maxNumber` nhưng nay suy ra bằng một truy vấn đếm cho cả ngày (giao diện không đổi). Hệ quả tốt: hết hạn giữ chỗ làm slot trống ngay, không còn bộ đếm lệch.
+
+**Diễn tập & kiểm chứng**
+- Dữ liệu mẫu (178 slot, 6 slot đóng, 13 lịch hẹn giữ chỗ) lên/xuống/lên: 36/36 chỉ số khớp (`slots`, `slot_capacity`, `slots_closed`, `slot_holders`, `overbooked_slots`, `slots_without_time`). `down` dựng lại bộ đếm bằng cách đếm lại: tổng bộ đếm cũ trong dữ liệu mẫu là 18 nhưng đếm lại ra 11 — tức bộ đếm cũ **đã lệch** (đúng lỗi L4), không phải lỗi di chuyển.
+- CSDL demo thật: sao lưu trước, 36/36 khớp.
+- `RUN_DB_TESTS=1 npm test`: 132/132 sau khi sửa 2 test dùng cột đếm cũ (tình trạng slot nay kiểm qua `refreshSlot`) và thêm test slot đóng/mở. E2E API 120 đạt, trình duyệt 70 đạt.
+- Lưu ý khi chạy E2E trình duyệt: mỗi lần chạy tiêu thụ lịch hẹn demo của `benhnhan2`; chạy lần hai liên tiếp mà không `demo-reset` thì một bước bị bỏ qua (không phải lỗi). Một lần chạy trình duyệt đầu tiên hết thời gian chờ ở bước heatmap của admin; chạy lại không tái hiện (thuộc loại không ổn định về thời gian của E2E, chưa tìm ra nguyên nhân).
+- Phạm vi: không cần thay đổi frontend (API giữ nguyên hình dạng), nên pha này chỉ có PR backend.

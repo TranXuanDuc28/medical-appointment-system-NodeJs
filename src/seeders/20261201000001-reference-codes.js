@@ -82,6 +82,18 @@ module.exports = {
         { replacements: [type, code, labelEn, labelVi, order[type], numeric ?? null, meta ? JSON.stringify(meta) : null] }
       );
     }
+    // Từ v3 pha 2 khung giờ có bảng riêng time_slots (giờ kiểu TIME): đồng bộ từ các dòng TIME ở trên (chỉ khi bảng đã có)
+    const [has] = await q.query("SHOW TABLES LIKE 'time_slots'");
+    if (has.length) {
+      for (const [type, code, , , , meta] of ROWS) {
+        if (type !== "TIME") continue;
+        await q.query(
+          `INSERT INTO time_slots (code, start_time, end_time, shift, sort_order) VALUES (?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE start_time = VALUES(start_time), end_time = VALUES(end_time), shift = VALUES(shift), sort_order = VALUES(sort_order)`,
+          { replacements: [code, `${meta.start}:00`, `${meta.end}:00`, meta.shift, order.TIME ? Number(code.slice(1)) : 0] }
+        );
+      }
+    }
   },
   down: async (queryInterface) => {
     await queryInterface.sequelize.query("DELETE FROM reference_codes");

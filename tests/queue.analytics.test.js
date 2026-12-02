@@ -116,7 +116,7 @@ const setup = async () => {
     if (apps.length) await db.Appointment.destroy({ where: { id: apps } });
     await require("../src/utils/devPurge").dropOrphanPatients(db);
     if (undo.createdSchedules.length) await db.Schedule.destroy({ where: { id: undo.createdSchedules } });
-    for (const s of undo.schedules) await db.Schedule.update({ roomId: s.roomId, status: s.status }, { where: { id: s.id } });
+    for (const s of undo.schedules) await db.Schedule.update({ roomId: s.roomId, isClosed: s.isClosed }, { where: { id: s.id } });
     await db.Room.destroy({ where: { id: undo.rooms } });
     await db.User.destroy({ where: { id: undo.users }, force: true });
   };
@@ -209,8 +209,8 @@ test("getHeatmap (hôm nay): phòng có bác sĩ trực đổi màu theo số ng
       });
       if (made) undo.createdSchedules.push(row.id);
       else {
-        undo.schedules.push({ id: row.id, roomId: row.roomId, status: row.status });
-        await row.update({ roomId: room.id, status: row.status === "closed" ? "available" : row.status });
+        undo.schedules.push({ id: row.id, roomId: row.roomId, isClosed: row.isClosed });
+        await row.update({ roomId: room.id, isClosed: false });
       }
     }
     const find = (h) => h.rooms.find((x) => x.roomId === Number(room.id));
