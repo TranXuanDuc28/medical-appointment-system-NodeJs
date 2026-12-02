@@ -61,12 +61,12 @@ const setup = async () => {
     if (kind === "DONE" || kind === "PAID") await fx.finishWithInvoice({ id: b.id, doctorId: doc.doctorId, workDate: DATE }, { exam: invoiceAmount, paid: kind === "PAID" });
     return Number(b.id);
   };
-  /** Trạng thái theo mã cũ: S2/S4 theo lịch hẹn; đã khám xong thì S5 (hoá đơn đã thu) / S6 (chưa thu) / S3 (chưa có hoá đơn). */
+  /** Trạng thái hiệu dụng: lịch hẹn chưa khám xong thì là status của lịch; đã khám xong thì PAID/UNPAID theo hoá đơn, FULFILLED nếu chưa có hoá đơn. */
   const statusOf = async (id) => {
     const a = await db.Appointment.findOne({ where: { id }, raw: false });
-    if (a.status !== "FULFILLED") return a.statusId;
+    if (a.status !== "FULFILLED") return a.status;
     const inv = await fx.invoiceOf(id);
-    return !inv ? "S3" : inv.status === "PAID" ? "S5" : "S6";
+    return !inv ? "FULFILLED" : inv.status;
   };
   const invoiceIdOf = async (id) => { const i = await fx.invoiceOf(id); return i ? Number(i.id) : null; };
   const send = (description, amount, tid) => svc.postConfirmPayment({ data: { description, amount, tid: tid || `t-${description}-${Date.now()}-${Math.random()}` } }, null);
@@ -132,38 +132,38 @@ test("tạo link: số tiền lấy từ hoá đơn, bỏ qua amount/description
   }
 });
 
-test("webhook: lịch chưa khám (S2) không được đánh dấu đã thanh toán dù chuyển 1.000đ", opt, async () => {
+test("webhook: lịch chưa khám (CONFIRMED) không được đánh dấu đã thanh toán dù chuyển 1.000đ", opt, async () => {
   const s = await setup();
   try {
     const noInvoice = await s.makeBooking("S2");
     const r = await s.webhook(noInvoice, 1000);
     assert.notEqual(r.errCode, 0);
-    assert.equal(await s.statusOf(noInvoice), "S2");
+    assert.equal(await s.statusOf(noInvoice), "CONFIRMED");
 
     const noInvoice2 = await s.makeBooking("NOINV");
     const r3 = await s.webhook(noInvoice2, 5000);
     assert.notEqual(r3.errCode, 0);
-    assert.equal(await s.statusOf(noInvoice2), "S3", "không có hoá đơn hợp lệ thì không nhận");
+    assert.equal(await s.statusOf(noInvoice2), "FULFILLED", "không có hoá đơn hợp lệ thì không nhận");
 
     const zero = await s.makeBooking("DONE", 0);
     assert.notEqual((await s.webhook(zero, 5000)).errCode, 0, "hoá đơn 0đ không nhận");
-    assert.equal(await s.statusOf(zero), "S6");
+    assert.equal(await s.statusOf(zero), "UNPAID");
   } finally {
     await s.cleanup();
   }
 });
 
-test("webhook: thiếu tiền bị từ chối; đủ tiền thì S5; gửi lại cùng giao dịch không xử lý đôi", opt, async () => {
+test("webhook: thiếu tiền bị từ chối; đủ tiền thì PAID; gửi lại cùng giao dịch không xử lý đôi", opt, async () => {
   const s = await setup();
   try {
     const id = await s.makeBooking("DONE", 300000);
     const short = await s.webhook(id, 1000);
     assert.notEqual(short.errCode, 0);
-    assert.equal(await s.statusOf(id), "S6");
+    assert.equal(await s.statusOf(id), "UNPAID");
 
     const ok = await s.webhook(id, 300000, `same-${id}`);
     assert.equal(ok.errCode, 0);
-    assert.equal(await s.statusOf(id), "S5");
+    assert.equal(await s.statusOf(id), "PAID");
 
     const again = await s.webhook(id, 300000, `same-${id}`);
     assert.equal(again.errCode, 0);
@@ -172,7 +172,7 @@ test("webhook: thiếu tiền bị từ chối; đủ tiền thì S5; gửi lạ
     // trả dư vẫn nhận, ghi đúng số thực nhận
     const id3 = await s.makeBooking("DONE", 150000);
     assert.equal((await s.webhook(id3, 200000)).errCode, 0, "trả dư vẫn nhận");
-    assert.equal(await s.statusOf(id3), "S5");
+    assert.equal(await s.statusOf(id3), "PAID");
     const inv3 = await s.fx.invoiceOf(id3);
     assert.equal(inv3.payments.length, 1);
     assert.equal(Number(inv3.payments[0].amount), 200000);
@@ -188,10 +188,10 @@ test("webhook theo mã hoá đơn INV<id> (link mới): thiếu tiền bị từ
     const id = await s.makeBooking("DONE", 300000);
     const invId = await s.invoiceIdOf(id);
     assert.notEqual((await s.webhookInv(invId, 1000)).errCode, 0);
-    assert.equal(await s.statusOf(id), "S6");
+    assert.equal(await s.statusOf(id), "UNPAID");
     const ok = await s.webhookInv(invId, 300000, `inv-${invId}`);
     assert.equal(ok.errCode, 0);
-    assert.equal(await s.statusOf(id), "S5");
+    assert.equal(await s.statusOf(id), "PAID");
     const again = await s.webhookInv(invId, 300000, `inv-${invId}`);
     assert.equal(again.errCode, 0);
     assert.match(again.errMessage, /already processed/i);

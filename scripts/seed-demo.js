@@ -74,6 +74,11 @@ const dayStr = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDate
       const prof = await db.DoctorProfile.findOne({ where: { doctorId }, raw: true });
       if (!prof) await db.DoctorProfile.create({ doctorId, specialtyId, priceId: "PRI1", yearsOfExperience: 10, bookingCount: 0 });
       else await db.DoctorProfile.update({ specialtyId }, { where: { doctorId } });
+      // Bản dịch hồ sơ bác sĩ (vi/en): thiếu thì trang chủ, danh sách bác sĩ và màn "Lịch hẹn của bác sĩ" không thấy bác sĩ demo (các API này nối bắt buộc với bản dịch)
+      for (const [lang, spName] of [["vi", sp.vi], ["en", sp.en]]) {
+        const has = await db.DoctorProfileTranslation.findOne({ where: { doctorId, lang }, raw: true });
+        if (!has) await db.DoctorProfileTranslation.create({ doctorId, lang, note: lang === "vi" ? "Bác sĩ demo" : "Demo doctor", description: lang === "vi" ? `Bác sĩ chuyên khoa ${spName}` : `${spName} specialist`, contentMarkdown: "", contentHtml: "" });
+      }
       sp.doctorId = doctorId;
       out.accounts.push({ email: sp.doctor.email, role: "R2 (bác sĩ)", extra: sp.vi });
 
@@ -118,7 +123,7 @@ const dayStr = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDate
       const profile = link ? { id: link.patientId } : null;
       await db.Appointment.create({
         code: `DEMO${String(patientId).padStart(4, "0")}${timeType}`.slice(0, 16), doctorId: doc.doctorId, workDate: today, timeType,
-        bookedByUserId: patientId, patientId: profile ? profile.id : null, statusId: "S2", source: "ONLINE", symptoms: "Demo",
+        bookedByUserId: patientId, patientId: profile ? profile.id : null, status: "CONFIRMED", source: "ONLINE", symptoms: "Demo",
       });
     };
     // Chọn khung giờ theo ca hiện tại (giờ Việt Nam) để check-in demo luôn rơi đúng ca, số thứ tự không lệch ca với bệnh nhân vãng lai

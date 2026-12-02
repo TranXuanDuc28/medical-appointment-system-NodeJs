@@ -1,7 +1,7 @@
 const db = require("../models");
 
 // Medicine.price là DECIMAL (mysql trả chuỗi "2000.00"); API cũ trả số -> ép về Number. Chỉ trả thuốc còn dùng (isActive).
-const legacyMedicine = (m) => {
+const medicineShape = (m) => {
   const { isActive, ...rest } = m;
   return { ...rest, price: m.price === null || m.price === undefined ? null : Number(m.price) };
 };
@@ -11,7 +11,7 @@ let getAllMedicine = async () => {
     let medicines = await db.Medicine.findAll({ where: { isActive: true }, order: [["id", "ASC"]], raw: true });
     return {
       errCode: 0,
-      data: medicines.map(legacyMedicine),
+      data: medicines.map(medicineShape),
     };
   } catch (e) {
     return {

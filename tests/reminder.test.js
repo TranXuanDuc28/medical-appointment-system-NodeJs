@@ -80,7 +80,7 @@ const setup = async () => {
   if (made) created.scheduleId = sched.id;
   const booking = await db.Appointment.create({
     code: `RM${Date.now() % 1e10}`.slice(0, 16), doctorId: doctor.doctorId, workDate: date, timeType: "T1",
-    bookedByUserId: patientId, statusId: "S2", source: "ONLINE",
+    bookedByUserId: patientId, status: "CONFIRMED", source: "ONLINE",
   });
   created.bookings.push(booking.id);
   const cleanup = async () => {

@@ -13,7 +13,7 @@ const imageOf = (u) =>
 
 // Chuẩn hoá về đúng shape cũ: {id,msg,sender:{id,name,email,image},receiver:{...},file_*,createdAt,updatedAt}
 // senderId/receiverId lấy từ chính tin nhắn; name = lastName của user.
-const toLegacy = (m, senderId, receiverId) => ({
+const toMessage = (m, senderId, receiverId) => ({
   id: m.id,
   msg: m.body,
   sender: {
@@ -59,7 +59,7 @@ let saveMsg = (data) => {
           raw: false,
           nest: true,
         });
-        const result = toLegacy(
+        const result = toMessage(
           {
             id: savedMsg.id,
             body: savedMsg.body,
@@ -121,7 +121,7 @@ let getMsg = (id, userId, offset) => {
       // Chuẩn hóa kết quả trả về, lấy thêm image
       let result = (allMsg || [])
         .reverse()
-        .map((m) => toLegacy(m, m.senderId, m.receiverId));
+        .map((m) => toMessage(m, m.senderId, m.receiverId));
 
       // Trả kết quả, dù rỗng
       resolve({

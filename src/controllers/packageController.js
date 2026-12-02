@@ -1,6 +1,6 @@
 import db from '../models/index';
 import { Op } from 'sequelize';
-import { specialtyInclude, specialtyShape, sendError, jsonText, withNumericRating } from '../utils/legacyMisc';
+import { specialtyInclude, specialtyShape, sendError, jsonText, withNumericRating } from '../utils/apiHelpers';
 import { msToDate } from '../utils/dateKey';
 
 let getAllPackages = async (req, res) => {

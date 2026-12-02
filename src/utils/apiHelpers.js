@@ -1,6 +1,6 @@
 /**
- * Hàm hỗ trợ cho khu "gói khám / cơ sở / khảo sát / chat" khi port sang schema v2.
- * Response API giữ nguyên hình dạng cũ.
+ * Hàm hỗ trợ cho khu gói khám / cơ sở y tế / khảo sát / chat: include chuyên khoa, đổi lỗi ràng buộc CSDL thành thông báo dễ hiểu,
+ * chuẩn hoá JSON và rating.
  */
 const db = require("../models");
 

@@ -1,10 +1,11 @@
 /**
- * Hàm dựng lại hình dạng JSON CŨ cho khu vực bác sĩ từ schema v2
- * (DoctorProfile + DoctorProfileTranslation thay cho Doctor_Infor + Markdown).
- * Không sửa legacyShapes.js; file này chỉ bổ sung.
+ * Dựng JSON của khu vực bác sĩ (Doctor_Infor, Markdown, hồ sơ kèm bản dịch) từ schema v3
+ * (DoctorProfile + DoctorProfileTranslation). Đây là HỢP ĐỒNG API của các màn hình bác sĩ/bệnh nhân hiện có
+ * (hình dạng Doctor_Infor/Markdown), không phải lớp tương thích với mô hình dữ liệu cũ.
+ * Hàm dùng chung nằm ở contentShapes.js.
  */
 const db = require("../models/index");
-const { doctorInforOf, markdownOf } = require("./legacyShapes");
+const { doctorInforOf, markdownOf } = require("./contentShapes");
 
 const LABELS = ["valueEn", "valueVi"];
 
@@ -69,7 +70,7 @@ const loadDoctorBundle = async (doctorIds, lang) => {
 };
 
 /** Object "Doctor_Infor" kiểu cũ. opts.dropIds bỏ id/doctorId; opts.extras ghép thêm khoá. */
-const legacyDoctorInfor = (entry, lang, opts = {}) => {
+const doctorInforShape = (entry, lang, opts = {}) => {
   if (!entry) return null;
   const { profile, tr } = entry;
   const o = doctorInforOf(profile, tr, lang || (tr && tr.lang));
@@ -88,7 +89,7 @@ const legacyDoctorInfor = (entry, lang, opts = {}) => {
 };
 
 /** Object "Markdown" kiểu cũ (kèm lang); null nếu bản dịch chưa có nội dung nào. */
-const legacyMarkdown = (tr) => {
+const markdownShape = (tr) => {
   if (!tr) return null;
   const md = markdownOf(tr);
   if (md.contentHTML == null && md.contentMarkdown == null && md.description == null) return null;
@@ -104,4 +105,4 @@ const priceNumber = async (priceCode) => {
   return Number.isFinite(n) ? n : null;
 };
 
-module.exports = { imageToString, loadDoctorBundle, legacyDoctorInfor, legacyMarkdown, priceNumber };
+module.exports = { imageToString, loadDoctorBundle, doctorInforShape, markdownShape, priceNumber };

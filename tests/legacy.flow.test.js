@@ -1,7 +1,7 @@
 /**
  * TEST ĐẶC TẢ (characterization) hợp đồng API CŨ của luồng khám → thanh toán trên MySQL thật (mặc định BỎ QUA; RUN_DB_TESTS=1).
  * Từ pha 5a trạng thái thu tiền nằm ở HOÁ ĐƠN (invoices) của lượt khám; lớp tương thích vẫn trả đúng hình dạng mà giao diện cũ đọc:
- * lịch hẹn đã khám xong = FULFILLED (S3), thu ngân thấy hoá đơn kèm trạng thái S5 (đã thu) / S6 (chưa thu), bookingData đúng shape cũ.
+ * lịch hẹn đã khám xong = FULFILLED, thu ngân thấy hoá đơn (UNPAID/PAID) trong `invoice`.
  * Không gọi PayOS/email thật (email tắt, không có Redis nên dùng đường chạy trực tiếp và lỗi gửi mail bị nuốt).
  * Dữ liệu tạm: email "legtest-*", bác sĩ riêng, ngày 2031-06-04 (tự dọn).
  */
@@ -53,7 +53,7 @@ const setup = async () => {
     if (kind === "DONE") await fx.finishWithInvoice({ id: b.id, doctorId: doctor.id, workDate: DATE }, invoice || {});
     return { id: Number(b.id), patientId: Number(u.id), timeType: tc, email: u.email };
   };
-  const statusOf = async (id) => (await db.Appointment.findOne({ where: { id }, raw: false })).statusId;
+  const statusOf = async (id) => (await db.Appointment.findOne({ where: { id }, raw: false })).status;
   const invoiceOf = fx.invoiceOf;
 
   const cleanup = async () => {
@@ -76,7 +76,7 @@ test("bước gửi hoá đơn sang thu ngân của luồng cũ không còn đ�
     const inv = await c.invoiceOf(done.id);
     assert.equal(inv.status, "UNPAID", "hoá đơn đã có sẵn ở trạng thái chưa thu");
     assert.equal(Number(inv.total), 350000);
-    assert.equal(await c.statusOf(done.id), "S3", "lịch hẹn đã khám xong = FULFILLED (S3 trong API cũ)");
+    assert.equal(await c.statusOf(done.id), "FULFILLED", "lịch hẹn đã khám xong");
     assert.equal((await c.svc.postMedicalAppointmentStatus({ doctorId: c.doctor.id })).errCode, 1);
   } finally {
     await c.cleanup();
@@ -90,9 +90,9 @@ test("thu ngân thu tiền mặt: chỉ lịch đã khám xong, hoá đơn chuy�
     const s2 = await c.makeBooking("S2");
     const base = (b) => ({ email: b.email, doctorId: c.doctor.id, patientId: b.patientId, timeType: b.timeType, bookingId: b.id, patientName: "BN", cashier: "Thu Ngân Test" });
 
-    // Lịch chưa khám (S2) không thu được và không có hoá đơn
+    // Lịch chưa khám (CONFIRMED) không thu được và không có hoá đơn
     await c.svc.sendPayment({ ...base(s2), totalPrice: 300000 }, null);
-    assert.equal(await c.statusOf(s2.id), "S2");
+    assert.equal(await c.statusOf(s2.id), "CONFIRMED");
     assert.equal(await c.invoiceOf(s2.id), null, "không tạo hoá đơn cho lịch chưa khám");
 
     // Client gửi số tiền sai (1đ): hệ thống vẫn thu đúng tổng hoá đơn
@@ -118,7 +118,7 @@ test("thu ngân thu tiền mặt: chỉ lịch đã khám xong, hoá đơn chuy�
   }
 });
 
-test("danh sách: bác sĩ thấy lịch xác nhận + đã khám của mình, thu ngân chỉ thấy lịch đã có hoá đơn (S5/S6) kèm hoá đơn; không lẫn", opt, async () => {
+test("danh sách: bác sĩ thấy lịch xác nhận + đã khám của mình, thu ngân chỉ thấy lịch đã có hoá đơn (UNPAID/PAID) kèm hoá đơn; không lẫn", opt, async () => {
   const c = await setup();
   try {
     const s2 = await c.makeBooking("S2");
@@ -131,25 +131,29 @@ test("danh sách: bác sĩ thấy lịch xác nhận + đã khám của mình, t
     const docIds = asDoctor.data.map((b) => Number(b.id)).sort();
     assert.deepEqual(docIds, [s2.id, unpaid.id, paid.id].sort(), "bác sĩ: lịch đã xác nhận và đã khám, không có lịch huỷ");
     const row = asDoctor.data.find((b) => Number(b.id) === s2.id);
-    // Hợp đồng với giao diện cũ (ManagePatient): mã trạng thái S cũ và patientId = id TÀI KHOẢN đặt lịch, dù CSDL đã đổi mô hình (pha 3)
-    assert.equal(row.statusId, "S2");
+    // Hợp đồng với giao diện bác sĩ (ManagePatient): trạng thái chữ của lịch hẹn; patientId = id TÀI KHOẢN đặt lịch (tên cũ giữ lại), dù CSDL đã đổi mô hình
+    assert.equal(row.status, "CONFIRMED");
+    assert.ok(!("statusId" in row) && !("statusDataPatient" in row), "không còn mã trạng thái S cũ");
     assert.equal(Number(row.patientId), s2.patientId, "patientId của API cũ là tài khoản đặt lịch");
-    assert.equal(asDoctor.data.find((b) => Number(b.id) === unpaid.id).statusId, "S3");
-    assert.ok(row.patientData && row.timeTypeDataPatient && row.statusDataPatient && row.doctorInforData, "mỗi dòng có người bệnh, khung giờ, trạng thái, thông tin bác sĩ");
+    assert.equal(asDoctor.data.find((b) => Number(b.id) === unpaid.id).status, "FULFILLED");
+    assert.ok(row.patientData && row.timeTypeDataPatient && row.doctorInforData, "mỗi dòng có người bệnh, khung giờ, thông tin bác sĩ");
 
     const asCashier = await c.svc.getListPatientForDoctor(c.doctor.id, "R4", c.dateMs, "vi");
     const cashIds = asCashier.data.filter((b) => [s2.id, unpaid.id, paid.id, s4.id].includes(Number(b.id))).map((b) => Number(b.id)).sort();
     assert.deepEqual(cashIds, [unpaid.id, paid.id].sort(), "thu ngân: chỉ lịch đã có hoá đơn");
     const u = asCashier.data.find((b) => Number(b.id) === unpaid.id);
     const p = asCashier.data.find((b) => Number(b.id) === paid.id);
-    assert.equal(u.statusId, "S6", "hoá đơn chưa thu = S6 trong API cũ");
-    assert.equal(p.statusId, "S5", "hoá đơn đã thu = S5 trong API cũ");
-    // Hình dạng cũ mà giao diện thu ngân đang đọc: totalPrice là CHUỖI số tiền (kèm trường sai chính tả totalPrire do lịch sử)
-    assert.ok(u.bookingData, "thu ngân thấy hoá đơn của lịch hẹn");
-    assert.equal(u.bookingData.totalPrice, "300000");
-    assert.equal(u.bookingData.totalPrire, "300000");
-    assert.equal(u.bookingData.bookingId, String(unpaid.id));
-    assert.equal(p.bookingData.totalPrice, "300000");
+    // Màn hình thu ngân đọc hoá đơn thật: trạng thái UNPAID/PAID của hoá đơn, số tiền là SỐ
+    assert.equal(u.invoice.status, "UNPAID");
+    assert.equal(p.invoice.status, "PAID");
+    assert.ok(!("bookingData" in u) && !("statusId" in u), "không còn hình dạng bookingData / mã S cũ");
+    assert.equal(u.invoice.total, 300000);
+    assert.equal(typeof u.invoice.total, "number");
+    assert.equal(u.invoice.examinationFee, 300000);
+    assert.equal(u.invoice.medicineFee, 0);
+    assert.equal(u.invoice.paidAt, null);
+    assert.equal(p.invoice.total, 300000);
+    assert.ok(p.invoice.paidAt > 0 && p.invoice.paymentMethod, "đã thu: có thời điểm và hình thức");
 
     // Ngày khác: không có gì
     assert.deepEqual((await c.svc.getListPatientForDoctor(c.doctor.id, "R2", c.dateMs + 86400000 * 2, "vi")).data, []);

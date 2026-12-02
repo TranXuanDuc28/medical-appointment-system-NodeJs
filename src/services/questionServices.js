@@ -1,6 +1,6 @@
 const db = require("../models");
 import fetch from "node-fetch";
-import { assessmentOwner } from "../utils/legacyMisc";
+import { assessmentOwner } from "../utils/apiHelpers";
 const PATH = process.env.API_CHATBOT_URL;
 const testsConfig = {
   BDI_II: {

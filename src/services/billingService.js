@@ -7,7 +7,7 @@
  */
 const db = require("../models");
 const { QueueError } = require("./queue/queueRules");
-const { priceNumber } = require("../utils/legacyDoctor");
+const { priceNumber } = require("../utils/doctorShapes");
 
 const { Op } = db.Sequelize;
 const DEFAULT_EXAM_FEE = 300000;

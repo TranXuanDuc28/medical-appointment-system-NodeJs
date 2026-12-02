@@ -128,7 +128,7 @@ async function writeChecks() {
     await db.Facility.destroy({ where: { id: fid } });
     ok(false, "RESTRICT facility phải chặn");
   } catch (e) {
-    const { friendlyDbError } = require("../src/utils/legacyMisc");
+    const { friendlyDbError } = require("../src/utils/apiHelpers");
     const fe = friendlyDbError(e);
     ok(fe && fe.status === 409, "RESTRICT -> 409 dễ hiểu", e.message);
   }

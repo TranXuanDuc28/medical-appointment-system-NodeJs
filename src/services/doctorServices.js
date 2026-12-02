@@ -9,18 +9,18 @@ const payOS = require("../config/payos");
 const { sendPushNotification } = require("../config/firebase");
 const { getTokens } = require("./deviceTokenService");
 const { msToDate, dateToMs } = require("../utils/dateKey");
-const { STATUS: AP, LEGACY_LABELS } = require("../utils/appointmentStatus");
+const { STATUS: AP } = require("../utils/appointmentStatus");
 const billing = require("./billingService");
 const encounterService = require("./encounterService");
 const queueEngine = require("./queue/queueService");
-const { bookingOf, scheduleOf } = require("../utils/legacyShapes");
+const { bookingOf, scheduleOf } = require("../utils/contentShapes");
 const {
   imageToString,
   loadDoctorBundle,
-  legacyDoctorInfor,
-  legacyMarkdown,
+  doctorInforShape,
+  markdownShape,
   priceNumber,
-} = require("../utils/legacyDoctor");
+} = require("../utils/doctorShapes");
 
 const path = require("path");
 const ejs = require("ejs");
@@ -87,7 +87,7 @@ const parseTxnTime = (v) => {
 
 const SENSITIVE_BOOKING_FIELDS = ["confirmTokenHash", "holdExpiresAt"];
 /** Booking (plain) -> shape cũ: date ms, bỏ field nhạy cảm/không có ở API cũ. */
-const legacyBooking = (plain) => {
+const appointmentRow = (plain) => {
   const b = bookingOf(plain);
   SENSITIVE_BOOKING_FIELDS.forEach((k) => delete b[k]);
   delete b.workDate;
@@ -133,7 +133,7 @@ let getTopDoctorHomeServices = async (limitInput, lang) => {
         plain.image = imageToString(plain.image);
         const entry = bundle.get(plain.id);
         plain.Doctor_Infor = {
-          ...legacyDoctorInfor(entry, lang, { noLookups: true }),
+          ...doctorInforShape(entry, lang, { noLookups: true }),
           doctorSpecialty: entry.profile.doctorSpecialty,
         };
         return plain;
@@ -281,8 +281,8 @@ const buildDoctorDetail = async (inputId, lang) => {
   if (lang && !entry) return {};
   const plain = user.get({ plain: true });
   plain.image = imageToString(plain.image);
-  plain.Markdown = entry ? legacyMarkdown(entry.tr) : null;
-  plain.Doctor_Infor = entry ? legacyDoctorInfor(entry, lang, { dropIds: true }) : null;
+  plain.Markdown = entry ? markdownShape(entry.tr) : null;
+  plain.Doctor_Infor = entry ? doctorInforShape(entry, lang, { dropIds: true }) : null;
   return plain;
 };
 
@@ -372,7 +372,7 @@ let getExtraDoctorInforByIdServices = async (inputId, lang) => {
   const spec = entry && entry.profile.doctorSpecialty && entry.profile.doctorSpecialty.specialtyData;
   // Code cũ: INNER JOIN bản dịch chuyên khoa => thiếu thì trả {}
   if (!entry || !spec || !spec.length) return { errCode: 0, data: {} };
-  const info = legacyDoctorInfor(entry, lang, { dropIds: true });
+  const info = doctorInforShape(entry, lang, { dropIds: true });
   info.specialty = { name: spec[0].name };
   return { errCode: 0, data: info };
 };
@@ -436,14 +436,13 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
     const entry = bundle.get(p.doctorId);
     // Nhánh bác sĩ: Doctor_Infor là INNER JOIN trong code cũ; nhánh thu ngân: required:false
     if (!entry && !isCashier) continue;
-    const b = legacyBooking(p);
+    const b = appointmentRow(p);
     if (isCashier) {
       const inv = invoiceByAppointment.get(Number(p.id));
-      b.bookingData = inv ? invoiceAsLegacyPayment(inv, p.id) : null;
-      if (inv) { b.statusId = inv.status === "PAID" ? "S5" : "S6"; b.statusDataPatient = LEGACY_LABELS[b.statusId]; }
+      b.invoice = inv ? invoiceView(inv) : null;
     }
     if (entry) {
-      const info = legacyDoctorInfor(entry, lang, { noLookups: true });
+      const info = doctorInforShape(entry, lang, { noLookups: true });
       info.doctorData = { firstName: entry.profile.doctorData && entry.profile.doctorData.firstName, lastName: entry.profile.doctorData && entry.profile.doctorData.lastName };
       info.priceTypeData = entry.profile.priceTypeData;
       if (isCashier) {
@@ -480,19 +479,20 @@ const parseBreakdown = (description) => {
   }
 };
 
-/** Hoá đơn -> hình dạng "Cashier" của API cũ (totalPrice là CHUỖI số tiền, kèm trường sai chính tả totalPrire do lịch sử). */
-const invoiceAsLegacyPayment = (inv, appointmentId) => {
+/**
+ * Hoá đơn của một lịch hẹn, cho màn hình thu ngân. Số tiền là SỐ (không còn chuỗi), trạng thái là của hoá đơn (UNPAID/PAID/VOID),
+ * thời điểm là mili giây. Không có giao dịch thì paymentMethod/cashier/paidAt là null.
+ */
+const invoiceView = (inv) => {
   const pays = (inv.payments || []).map((p) => (typeof p.get === "function" ? p.get({ plain: true }) : p));
   const pay = pays.length ? pays[pays.length - 1] : null;
-  const total = Number(inv.total) || 0;
   const fees = billing.feeSplit(inv.items);
-  const when = pay ? pay.paidAt : inv.issuedAt;
+  const ms = (d) => (d ? new Date(d).getTime() : null);
   return {
-    id: inv.id, bookingId: String(appointmentId), cashier: pay ? pay.cashierName : "Chờ thanh toán",
-    date: when ? Math.floor(new Date(when).getTime() / 1000) : null,
-    totalPrire: String(total), totalPrice: String(total), paymentMethod: pay ? pay.method : "CASH",
-    description: JSON.stringify({ examinationFee: fees.examinationFee, medicineFee: fees.medicineFee, totalFee: total, medicinesCount: fees.medicinesCount, ...(pay && pay.note ? { note: pay.note } : {}) }),
-    createdAt: inv.issuedAt, updatedAt: inv.updatedAt,
+    id: inv.id, status: inv.status, total: Number(inv.total) || 0,
+    examinationFee: fees.examinationFee, medicineFee: fees.medicineFee, medicinesCount: fees.medicinesCount,
+    paymentMethod: pay ? pay.method : null, cashier: pay ? pay.cashierName : null, paidAt: pay ? ms(pay.paidAt) : null, note: pay ? pay.note || null : null,
+    issuedAt: ms(inv.issuedAt),
   };
 };
 
@@ -742,7 +742,7 @@ let updateBookingPaymentStatus = async (bookingId, amount, transactionDateTime, 
         // Lịch chưa khám xong: ai chuyển 1.000đ với nội dung BOOKING<id> cũng không được đánh dấu "đã thanh toán"
         if (appointment.status !== AP.FULFILLED) {
           if (ref && (await db.Payment.count({ where: { gatewayRef: ref }, transaction: t }))) return { status: "duplicate" };
-          return { status: "invalid_state", current: appointment.statusId };
+          return { status: "invalid_state", current: appointment.status };
         }
         inv = await billing.invoiceOfAppointment(appointment.id, t);
         if (!inv) return { status: "no_invoice" };
