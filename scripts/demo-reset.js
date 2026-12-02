@@ -29,6 +29,7 @@ const del = async (sql, t) => {
 };
 /** Xoá giao dịch + dòng + hoá đơn của các lượt khám (visitIdsSql = câu SELECT id FROM visits ...): hoá đơn/giao dịch tham chiếu lượt khám kiểu RESTRICT. */
 const delInvoices = async (visitIdsSql, t) => {
+  await del(`DELETE FROM encounters WHERE visit_id IN (${visitIdsSql})`, t); // bệnh án (dòng thuốc xoá theo CASCADE)
   const inv = `SELECT id FROM invoices WHERE visit_id IN (${visitIdsSql})`;
   await del(`DELETE FROM payments WHERE invoice_id IN (${inv})`, t);
   await del(`DELETE FROM invoice_items WHERE invoice_id IN (${inv})`, t);
@@ -93,7 +94,7 @@ const delInvoices = async (visitIdsSql, t) => {
       // (liên kết tài khoản–bệnh nhân xoá theo người dùng nhờ ON DELETE CASCADE)
       await del(`DELETE FROM users WHERE id IN (${debrisUsers})`, t); // hồ sơ bác sĩ test xoá theo (ON DELETE CASCADE)
       // Bệnh nhân (kể cả vãng lai) không còn tài khoản/vé/lịch hẹn/bệnh án nào tham chiếu
-      await del(`DELETE p FROM patients p LEFT JOIN account_patients a ON a.patient_id = p.id LEFT JOIN visits t2 ON t2.patient_id = p.id LEFT JOIN appointments b ON b.patient_id = p.id LEFT JOIN medical_records m ON m.patient_profile_id = p.id WHERE a.id IS NULL AND t2.id IS NULL AND b.id IS NULL AND m.id IS NULL`, t);
+      await del(`DELETE p FROM patients p LEFT JOIN account_patients a ON a.patient_id = p.id LEFT JOIN visits t2 ON t2.patient_id = p.id LEFT JOIN appointments b ON b.patient_id = p.id WHERE a.id IS NULL AND t2.id IS NULL AND b.id IS NULL`, t);
       // Chuyên khoa tạm do test cân bằng tải tạo ra: không có bản dịch và không ai tham chiếu
       await del(
         `DELETE FROM specialties WHERE id NOT IN (SELECT specialty_id FROM specialty_translations)

@@ -166,8 +166,41 @@ const METRICS = {
       ? one("SELECT COUNT(*) FROM (SELECT i.id FROM invoices i JOIN payments p ON p.invoice_id = i.id WHERE i.status = 'UNPAID' GROUP BY i.id, i.total HAVING SUM(p.amount) >= i.total AND i.total > 0) q")
       : 0),
   },
-  medical_records: { v2: () => one("SELECT COUNT(*) FROM medical_records") },
+  // Bệnh án: trước pha 5b là medical_records; sau đó là encounters (+ bệnh án mồ côi không gắn lượt khám nào ở lại bảng lưu)
+  medical_records: {
+    v2: async () => ((await hasTable("encounters"))
+      ? one("SELECT (SELECT COUNT(*) FROM encounters) + (SELECT COUNT(*) FROM legacy_medical_records WHERE booking_id IS NULL)")
+      : one("SELECT COUNT(*) FROM medical_records")),
+  },
+  // Đơn thuốc: số dòng và tổng tiền (số lượng × đơn giá) — từ JSON của bệnh án cũ, hoặc từ prescription_items sau pha 5b
+  prescription_lines: { v2: async () => (await prescriptionStats()).lines },
+  prescription_amount: { v2: async () => (await prescriptionStats()).amount },
 };
+
+async function prescriptionStats() {
+  if (await hasTable("prescription_items")) {
+    const [r] = await rows("SELECT COUNT(*) n, COALESCE(SUM(quantity * unit_price),0) amt FROM prescription_items");
+    const orphan = await legacyOrphanPrescription();
+    return { lines: Number(r.n) + orphan.lines, amount: Number(r.amt) + orphan.amount };
+  }
+  return jsonPrescription("SELECT description FROM medical_records");
+}
+async function legacyOrphanPrescription() {
+  return jsonPrescription("SELECT description FROM legacy_medical_records WHERE booking_id IS NULL");
+}
+async function jsonPrescription(sql) {
+  let lines = 0, amount = 0;
+  for (const r of await rows(sql)) {
+    let d = null;
+    try { d = r.description ? JSON.parse(r.description) : null; } catch (e) { d = null; }
+    for (const m of (d && Array.isArray(d.prescription) ? d.prescription : [])) {
+      if (!m || !(m.name || m.label)) continue;
+      lines++;
+      amount += Math.max(1, Math.floor(Number(m.quantity) || 1)) * Math.max(0, Math.round(Number(m.price) || 0));
+    }
+  }
+  return { lines, amount };
+}
 
 const snapshot = async () => {
   const version = (await hasTable("visits")) ? "v3" : "v2";

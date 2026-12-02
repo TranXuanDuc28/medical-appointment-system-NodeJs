@@ -4,7 +4,6 @@ import emailService from "./emailServices";
 import bookingService from "./bookingService";
 import triageService from "./ai/triageService";
 import { dateToMs } from "../utils/dateKey";
-import { historyOf } from "../utils/legacyShapes";
 
 let buildUrlEmail = (doctorId, token) => {
   let result = `${process.env.URL_REACT}/verify-booking?token=${token}&doctorId=${doctorId}`;
@@ -131,19 +130,7 @@ let getPatientHistory = async (patientId) => {
   if (!patientId) {
     return { errCode: 1, errMessage: "Missing required parameter: patientId" };
   }
-  const records = await db.MedicalRecord.findAll({
-    where: { patientId },
-    include: [{ model: db.User, as: "doctorData", attributes: ["firstName", "lastName"] }],
-    order: [["createdAt", "DESC"]],
-    raw: false,
-  });
-  return {
-    errCode: 0,
-    data: records.map((r) => {
-      const plain = r.get({ plain: true });
-      return { ...historyOf(plain), User: plain.doctorData || null };
-    }),
-  };
+  return { errCode: 0, data: await require("./encounterService").historyOfAccount(patientId) };
 };
 module.exports = {
   postBookAppointmentServices: postBookAppointmentServices,

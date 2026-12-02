@@ -48,6 +48,7 @@ module.exports = (db) => {
         await db.InvoiceItem.destroy({ where: { invoiceId: ids } });
         await db.Invoice.destroy({ where: { id: ids } });
       }
+      await db.Encounter.destroy({ where: { visitId: undo.visits } });
       await db.QueueEvent.destroy({ where: { ticketId: undo.visits } });
       await db.Visit.destroy({ where: { id: undo.visits } });
     }

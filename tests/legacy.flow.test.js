@@ -171,6 +171,11 @@ test("bệnh nhân xem lịch của mình: đủ mọi trạng thái, mới nh�
     assert.equal(Number(item.id), b.id);
     assert.match(item.doctorName, /BS/);
     assert.equal((await c.patientSvc.getPatientAppointments(null)).errCode, 1);
+    // lịch sử khám: API cũ trả mảng (rỗng khi chưa có bệnh án), thiếu tham số báo lỗi
+    const h = await c.patientSvc.getPatientHistory(b.patientId);
+    assert.equal(h.errCode, 0);
+    assert.deepEqual(h.data, []);
+    assert.equal((await c.patientSvc.getPatientHistory(null)).errCode, 1);
     assert.equal((await c.patientSvc.getPatientAppointments(999999999)).data.length, 0, "người lạ: danh sách rỗng");
   } finally {
     await c.cleanup();

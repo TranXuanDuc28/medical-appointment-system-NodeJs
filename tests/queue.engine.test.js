@@ -581,6 +581,96 @@ test("hoàn thành lượt khám đặt lịch: tự lập hoá đơn chưa thu 
   }
 });
 
+test("hoàn thành ca khám kèm bệnh án: bệnh án, dòng thuốc và hoá đơn (tiền khám + thuốc) ghi cùng giao dịch; dữ liệu sai thì không ghi gì", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db } = ctx;
+  const encounters = require("../src/services/encounterService");
+  const [d1] = doctors;
+  try {
+    const b = await makeConfirmedBooking(ctx, d1, "T3", "encounter");
+    const t = await queue.checkIn({ bookingId: b.bookingId, actor: receptionist });
+    await queue.callNext({ doctorId: d1.id, actor: d1.actor });
+    await queue.startTicket({ ticketId: t.id, actor: d1.actor });
+
+    // Dữ liệu sai (tiền khám âm): từ chối, ca vẫn đang khám, không có bệnh án/hoá đơn
+    await expectErr(queue.finishTicket({ ticketId: t.id, actor: d1.actor, encounter: { examFee: -5, exam: { diagnosis: "X" } } }), "BAD_REQUEST");
+    assert.equal((await db.Visit.findOne({ where: { id: t.id }, raw: true })).status, "IN_PROGRESS");
+    assert.equal(await db.Encounter.count({ where: { visitId: t.id } }), 0);
+    assert.equal(await db.Invoice.count({ where: { visitId: t.id } }), 0);
+
+    const prescription = [
+      { value: 987654321, label: "Paracetamol 500mg", name: "Paracetamol 500mg", price: 5000, quantity: 10, dosage: "2 viên/ngày", note: "Sau ăn" },
+      { name: "Amoxicillin", price: 12000, quantity: 14, dosage: "3 viên/ngày" },
+      { name: "", label: "" }, // dòng rỗng bị bỏ
+    ];
+    await queue.finishTicket({
+      ticketId: t.id, actor: d1.actor,
+      encounter: { examFee: 250000, exam: { diagnosis: "Viêm họng cấp", clinicalExam: "Họng đỏ", conclusion: "Điều trị ngoại trú", advice: "Uống nhiều nước", allergy: "Không" }, prescription },
+    });
+    const enc = await encounters.encounterOfVisit(t.id);
+    assert.ok(enc, "có bệnh án");
+    assert.equal(enc.diagnosis, "Viêm họng cấp");
+    assert.equal(enc.conclusion, "Điều trị ngoại trú");
+    assert.equal(enc.items.length, 2, "dòng rỗng bị bỏ");
+    assert.deepEqual(enc.items.map((i) => [i.name, i.quantity, Number(i.unitPrice)]), [["Paracetamol 500mg", 10, 5000], ["Amoxicillin", 14, 12000]]);
+    assert.equal(enc.items[0].medicineId, null, "mã thuốc không có trong danh mục thì để trống, vẫn giữ tên");
+    assert.equal(enc.items[0].dosage, "2 viên/ngày");
+    assert.equal(enc.items[0].instruction, "Sau ăn");
+
+    const inv = await db.Invoice.findOne({ where: { visitId: t.id }, include: [{ model: db.InvoiceItem, as: "items" }], raw: false });
+    assert.equal(Number(inv.total), 250000 + 5000 * 10 + 12000 * 14, "hoá đơn = tiền khám + tiền thuốc đúng như đơn");
+    assert.deepEqual(inv.items.map((i) => i.kind).sort(), ["EXAM", "MEDICINE", "MEDICINE"]);
+    assert.equal((await db.Appointment.findOne({ where: { id: b.bookingId }, raw: true })).status, "FULFILLED");
+
+    // Lưu lại bệnh án: không tạo trùng, thay dòng thuốc, giữ PDF đã có khi lần sau không gửi tài liệu
+    await encounters.saveEncounter({ visitId: t.id, doctorId: d1.id, exam: { diagnosis: "Viêm họng cấp" }, prescription: [{ name: "Chỉ một thuốc", price: 1000, quantity: 1 }], document: "UERGLVRFU1Q=" });
+    await encounters.saveEncounter({ visitId: t.id, doctorId: d1.id, exam: { diagnosis: "Viêm họng cấp (sửa)" } });
+    assert.equal(await db.Encounter.count({ where: { visitId: t.id } }), 1);
+    const again = await encounters.encounterOfVisit(t.id);
+    assert.equal(again.diagnosis, "Viêm họng cấp (sửa)");
+    assert.equal(again.items.length, 1, "prescription không truyền = giữ nguyên dòng thuốc của lần trước");
+    assert.equal(Buffer.from(again.document).toString(), "UERGLVRFU1Q=", "không mất PDF");
+
+    // Ràng buộc CSDL
+    await assert.rejects(db.PrescriptionItem.create({ encounterId: again.id, name: "x", quantity: 0, unitPrice: 1 }), /chk_pi_quantity|constraint/i);
+    await assert.rejects(db.Encounter.create({ visitId: t.id, doctorId: d1.id }), /uq_encounters_visit|Duplicate|unique/i);
+  } finally {
+    await cleanup(ctx);
+  }
+});
+
+test("lịch sử khám của tài khoản: bệnh án theo lượt khám (mô tả JSON dạng cũ có đơn thuốc) + bệnh án cũ không gắn lịch hẹn", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db } = ctx;
+  const encounters = require("../src/services/encounterService");
+  const [d1] = doctors;
+  try {
+    const b = await makeConfirmedBooking(ctx, d1, "T5", "history");
+    const t = await queue.checkIn({ bookingId: b.bookingId, actor: receptionist });
+    await queue.callNext({ doctorId: d1.id, actor: d1.actor });
+    await queue.startTicket({ ticketId: t.id, actor: d1.actor });
+    await queue.finishTicket({ ticketId: t.id, actor: d1.actor, encounter: { exam: { diagnosis: "Đau đầu" }, prescription: [{ name: "Panadol", price: 3000, quantity: 2, dosage: "1 viên" }] } });
+    await db.sequelize.query("INSERT INTO legacy_medical_records (booking_id, patient_id, doctor_id, description) VALUES (NULL, ?, ?, ?)", { replacements: [b.patient.id, d1.id, JSON.stringify({ diagnosis: "Hồ sơ cũ", prescription: [] })] });
+
+    const data = await encounters.historyOfAccount(b.patient.id);
+    assert.equal(data.length, 2);
+    const cur = data.find((x) => x.bookingId === b.bookingId);
+    assert.ok(cur, "bệnh án của lượt khám vừa xong");
+    assert.equal(Number(cur.doctorId), d1.id);
+    const d = JSON.parse(cur.description);
+    assert.equal(d.diagnosis, "Đau đầu");
+    assert.equal(d.prescription[0].name, "Panadol");
+    assert.equal(d.prescription[0].total, 6000);
+    assert.ok(cur.User && cur.User.firstName !== undefined, "có thông tin bác sĩ");
+    const old = data.find((x) => x.bookingId === null);
+    assert.equal(JSON.parse(old.description).diagnosis, "Hồ sơ cũ");
+    assert.deepEqual(await encounters.historyOfAccount(987654321), [], "người lạ: rỗng");
+  } finally {
+    await db.sequelize.query("DELETE FROM legacy_medical_records WHERE description LIKE '%Hồ sơ cũ%'");
+    await cleanup(ctx);
+  }
+});
+
 test("bệnh nhân vãng lai là một người thật (patients): cùng tên + SĐT dùng chung hồ sơ, khác SĐT hoặc không SĐT thì tách riêng", opt, async () => {
   const ctx = await setup();
   const { queue, doctors, receptionist, db } = ctx;

@@ -34,43 +34,23 @@ const prepareRemedyDataAndSaveHistory = async (data) => {
     console.error("[Queue] Error creating PayOS link:", payosErr);
   }
 
-  // 3. Lưu hồ sơ khám (MedicalRecord, thay History): 1 hồ sơ / booking (UNIQUE booking_id) => upsert, retry job không tạo trùng
-  console.log(`[Queue] Saving medical record for booking ${data.bookingId}...`);
+  // 3. Lưu bệnh án có cấu trúc (encounters + prescription_items, thay MedicalRecord/JSON): 1 bệnh án / lượt khám (UNIQUE visit_id) => upsert, retry job không tạo trùng
+  console.log(`[Queue] Saving encounter for booking ${data.bookingId}...`);
   try {
-    const medicalDescription = JSON.stringify({
-      diagnosis: data.examInfo.diagnosis,
-      clinicalExam: data.examInfo.clinicalExam,
-      detailExam: data.examInfo.detailExam,
-      treatment: data.examInfo.conclusion,
-      advice: data.examInfo.advice,
-      prescription: data.prescription,
-    });
-    const booking = data.bookingId
-      ? await db.Appointment.findOne({
-          where: { id: data.bookingId },
-          attributes: ["id", "patientId"],
-          raw: true,
-        })
-      : null;
-    const values = {
-      description: medicalDescription,
-      doctorId: data.doctorId,
-      patientId: data.patientId,
-      patientProfileId: booking ? booking.patientId : null,
-      document: pdfBase64,
-    };
-    const existing = data.bookingId
-      ? await db.MedicalRecord.findOne({ where: { bookingId: data.bookingId }, raw: false })
-      : null;
-    if (existing) {
-      // Không ghi đè PDF đã có bằng chuỗi rỗng khi lần này tạo PDF lỗi
-      if (!pdfBase64) delete values.document;
-      await existing.update(values);
+    const encounterService = require("../services/encounterService");
+    const visit = data.bookingId ? await db.Visit.findOne({ where: { bookingId: data.bookingId }, attributes: ["id"], raw: true }) : null;
+    if (!visit) {
+      console.error(`[Queue] Không có lượt khám cho booking ${data.bookingId}: không lưu được bệnh án`);
     } else {
-      await db.MedicalRecord.create({ bookingId: data.bookingId || null, ...values });
+      // Không ghi đè PDF đã có bằng chuỗi rỗng khi lần này tạo PDF lỗi (document rỗng = giữ nguyên)
+      await encounterService.saveEncounter({
+        visitId: visit.id, doctorId: data.doctorId, document: pdfBase64 || undefined,
+        exam: { diagnosis: data.examInfo.diagnosis, clinicalExam: data.examInfo.clinicalExam, detailExam: data.examInfo.detailExam, conclusion: data.examInfo.conclusion, advice: data.examInfo.advice, allergy: data.examInfo.allergy },
+        prescription: data.prescription,
+      });
     }
   } catch (dbErr) {
-    console.error("[Queue] Error saving medical record to database:", dbErr);
+    console.error("[Queue] Error saving encounter to database:", dbErr);
   }
 };
 

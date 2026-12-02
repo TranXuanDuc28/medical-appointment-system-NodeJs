@@ -41,41 +41,6 @@ const doctorInforOf = (profile, tr, lang) => {
   };
 };
 
-/** Payment -> object "Cashier" kiểu cũ (bookingId dạng chuỗi, date = unix giây, totalPrire = chuỗi số tiền). */
-const cashierOf = (pay) => {
-  if (!pay) return null;
-  const p = typeof pay.get === "function" ? pay.get({ plain: true }) : pay;
-  const when = p.paidAt || p.createdAt;
-  return {
-    id: p.id,
-    bookingId: String(p.bookingId),
-    cashier: p.cashier ?? null,
-    date: when ? Math.floor(new Date(when).getTime() / 1000) : null,
-    totalPrire: String(Number(p.amount || 0)),
-    totalPrice: String(Number(p.amount || 0)),
-    paymentMethod: p.paymentMethod ?? null,
-    description: p.description ?? null,
-    createdAt: p.createdAt,
-    updatedAt: p.updatedAt,
-  };
-};
-
-/** MedicalRecord -> object "History" kiểu cũ (document -> files). */
-const historyOf = (rec) => {
-  if (!rec) return null;
-  const r = typeof rec.get === "function" ? rec.get({ plain: true }) : rec;
-  return {
-    id: r.id,
-    patientId: r.patientId,
-    doctorId: r.doctorId,
-    bookingId: r.bookingId,
-    description: r.description,
-    files: r.document ?? null,
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt,
-  };
-};
-
 /** Schedule -> object kiểu cũ (date = chuỗi ms 00:00 giờ VN). */
 const scheduleOf = (s) => {
   if (!s) return null;
@@ -91,4 +56,4 @@ const bookingOf = (b) => {
   return { ...p, patientId: p.bookedByUserId, patientProfileId: p.patientId, date: dateToMs(p.workDate) };
 };
 
-module.exports = { markdownOf, doctorInforOf, cashierOf, historyOf, scheduleOf, bookingOf };
+module.exports = { markdownOf, doctorInforOf, scheduleOf, bookingOf };
