@@ -94,6 +94,60 @@ const billWalkIn = handle(async (req) => {
 const myTickets = handle(async (req) => queue.getMyTickets({ userId: req.user.id }));
 const roomDisplay = handle(async (req) => queue.getRoomDisplay({ roomId: Number(req.params.roomId), date: req.query.date }));
 
+/* ---- TTS tiếng Việt cho màn hình TV (cache RAM, đọc rõ mã phòng/số thứ tự trên mọi trình duyệt) ---- */
+const TTS_CACHE_MAX = 150;
+const ttsCache = new Map();
+
+/** Đọc tách từng chữ số cho mã phiếu kiểu P101-003 -> "P 1 0 1, 0 0 3" để giọng tiếng Việt phát âm tự nhiên. */
+const formatSpokenText = (raw) =>
+  String(raw || "")
+    .trim()
+    .replace(/\b([A-Za-z]+)(\d+)-(\d+)\b/g, (_, p, a, b) => `${p} ${a.split("").join(" ")}, ${b.split("").join(" ")}`)
+    .replace(/\b([A-Za-z]+)-(\d+)\b/g, (_, p, b) => `${p}, ${b.split("").join(" ")}`);
+
+const tts = async (req, res) => {
+  const raw = String((req.query && req.query.text) || "").trim();
+  if (!raw || raw.length > 200) {
+    return res.status(400).json({ errCode: 1, errMessage: "Thiếu nội dung đọc hoặc vượt quá 200 ký tự" });
+  }
+  const spoken = formatSpokenText(raw);
+  const cached = ttsCache.get(spoken);
+  if (cached) {
+    res.set("Content-Type", "audio/mpeg");
+    res.set("Cache-Control", "private, max-age=3600");
+    return res.status(200).send(cached);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=vi&client=tw-ob&q=${encodeURIComponent(spoken)}`;
+    const upstream = await fetch(url, {
+      signal: ctrl.signal,
+      headers: { "User-Agent": "Mozilla/5.0" },
+    });
+    clearTimeout(timer);
+    if (!upstream.ok) {
+      return res.status(502).json({ errCode: -1, errMessage: "Không tạo được âm thanh tiếng Việt" });
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (!buf.length) {
+      return res.status(502).json({ errCode: -1, errMessage: "Dữ liệu âm thanh rỗng" });
+    }
+    if (ttsCache.size >= TTS_CACHE_MAX) {
+      const oldest = ttsCache.keys().next().value;
+      ttsCache.delete(oldest);
+    }
+    ttsCache.set(spoken, buf);
+    res.set("Content-Type", "audio/mpeg");
+    res.set("Cache-Control", "private, max-age=3600");
+    return res.status(200).send(buf);
+  } catch (e) {
+    clearTimeout(timer);
+    console.warn("[Queue TTS]", e.message);
+    return res.status(503).json({ errCode: -1, errMessage: "Dịch vụ đọc giọng nói tạm thời không khả dụng" });
+  }
+};
+
 const listRooms = handle(async (req) => queue.listRooms());
 const createRoom = handle(async (req) => queue.createRoom(req.body || {}, actorOf(req)));
 const updateRoom = handle(async (req) => queue.updateRoom(idOf(req), req.body || {}, actorOf(req)));
@@ -101,5 +155,5 @@ const assignRoom = handle(async (req) => queue.assignRoom(req.body || {}, actorO
 
 module.exports = {
   checkIn, todayBookings, todayTickets, walkIn, searchPatients, suggestWalkIn, heatmap, stats, callNext, call, start, finish, noShow, transfer, postpone, cancel, emergency,
-  doctorBoard, triageList, walkInBills, invoices, payInvoice, billWalkIn, myTickets, roomDisplay, listRooms, createRoom, updateRoom, assignRoom,
+  doctorBoard, triageList, walkInBills, invoices, payInvoice, billWalkIn, myTickets, roomDisplay, tts, listRooms, createRoom, updateRoom, assignRoom,
 };

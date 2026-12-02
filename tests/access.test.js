@@ -139,6 +139,7 @@ test("vai trò mới: thiết bị TV chỉ có quyền hiển thị, không g�
   const t = tokenFor("R8");
   assert.equal((await call(app, "GET", "/api/queue/rooms", t)).status, 200);
   assert.equal((await call(app, "GET", "/api/queue/rooms/1/display", t)).status, 200);
+  assert.equal((await call(app, "GET", "/api/queue/tts", t)).status, 200);
   assert.equal((await call(app, "POST", "/api/queue/rooms", t)).status, 403);
   for (const [method, p] of [
     ["GET", "/api/get-patient-history"],
