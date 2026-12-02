@@ -53,6 +53,7 @@
     "db:seed": "node scripts/db-v2-run.js seed",
     "db:import-v1": "node scripts/migrate-v1-to-v2.js",
     "db:reset": "node scripts/db-v2-create.js --recreate && node scripts/db-v2-run.js migrate && node scripts/db-v2-run.js seed && node scripts/migrate-v1-to-v2.js",
+    "docs:db": "node scripts/gen-schema-doc.js",
     "db:check-models": "node scripts/check-models.js",
     "smoke:e2e": "node scripts/e2e-smoke.js",
     "smoke:doctor": "babel-node scripts/smoke-doctor.js",

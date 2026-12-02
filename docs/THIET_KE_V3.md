@@ -288,3 +288,30 @@ Pha 6 trong kế hoạch gốc gồm ba việc khác nhau về rủi ro; tách r
 **Kiểm chứng**
 - Dữ liệu mẫu: lên/xuống/lên 36/36 chỉ số khớp (11 dòng `legacy_payments` ↔ 11 hoá đơn trước khi bỏ). CSDL demo thật: sao lưu trước, 36/36 khớp (2 dòng lưu trữ ↔ 4 hoá đơn).
 - `RUN_DB_TESTS=1 npm test`: 136/136 (+4 test `settings`: danh sách, cập nhật/hoàn về mặc định/nạp lại, từ chối giá trị sai không ghi gì, cấu hình điều khiển hành vi thật — đổi ân hạn thì thứ tự xếp hàng đổi theo; sửa test ngưỡng nhiệt cho dùng `CONFIG` thay vì `process.env` đổi lúc chạy). E2E API 126 đạt, trình duyệt 74 đạt.
+
+### Pha 7 — tài liệu, dữ liệu demo, đo lại tải (XONG 02/12)
+Không đổi mô hình dữ liệu; chỉ đồng bộ tài liệu/công cụ với mã nguồn sau pha 6a.
+
+- **`CSDL_V3.md`** (47 bảng, 69 khoá ngoại, 30 CHECK): **sinh tự động** từ `information_schema` bằng `npm run docs:db` (`scripts/gen-schema-doc.js`) nên không thể lệch migration; chạy lại sau mỗi migration. Gồm sơ đồ ER theo nhóm bảng (mọi FK thật), bảng cột/kiểu/mặc định, FK, UNIQUE, CHECK, danh sách migration.
+- **`UML_V3.md`** (viết tay, Mermaid): ca sử dụng, 3 máy trạng thái (lịch hẹn, lượt khám, hoá đơn), 4 sơ đồ trình tự (đặt lịch chống trùng, check-in → khám → hoá đơn → thanh toán, dự đoán thời gian chờ, cấu hình), sơ đồ triển khai. Máy trạng thái lượt khám được đối chiếu với bảng `FROM` trong `queueRules.js` (vắng lần 1 xếp lại hàng, lần 2 mới NO_SHOW; dời lượt/khẩn cấp/chuyển/huỷ chỉ từ WAITING).
+- **Lỗi tìm thấy khi dọn dữ liệu demo:** `seed-demo.js` đặt mã lịch hẹn `DEMO<id><khung giờ>` (không có ngày) mà cột `code` là UNIQUE → sang ngày mới, seed (kể cả seed tự chạy khi container khởi động) vỡ `uq_appointments_code must be unique` vì lịch demo hôm trước còn đó. Sửa: đổi mã lịch demo cũ thành `…_MMDD` trước khi tạo lịch mới (không xoá dữ liệu); bỏ thêm các giá trị mặc định thừa (`currentNumber`, `status`) còn sót từ trước pha 2.
+- **Build cũ:** `build/` (không nằm trong git) còn sót tệp mô hình cũ sau nhiều lần đổi tên, làm `node build/server.js` đòi cột `users.group_id` không còn. `npm run build-src` không xoá tệp thừa; trước khi đo tải cần `rm -rf build`. (Docker build từ đầu nên không bị.)
+
+**Đo lại tải** (`scripts/load-queue.js`, 150 bệnh nhân, 5 phòng, server riêng cổng 6990, CSDL demo, rate-limit tắt; kết quả JSON ở `backups/load-pha7.json`):
+
+| Chỉ số | Kết quả |
+|---|---|
+| Chống overbooking (150 yêu cầu đồng thời / sức chứa 5) | 5 thành công, 145 hết chỗ, 0 lỗi, DB đúng 5 |
+| Kết nối socket | 160/160, p95 679 ms |
+| Check-in đồng thời 150 người | 150/150 OK, 0 trùng số, 14,9 lượt/giây |
+| Phục vụ 150 ca (5 phòng song song) | 0 lỗi, 18,7 s |
+| Gọi số → TV nhận sự kiện | p50 169 ms, p95 473 ms, p99 1387 ms |
+| Gọi số → điện thoại bệnh nhân | p50 167 ms, p95 471 ms |
+| Gọi số → ETA mới tới cuối hàng | p50 174 ms, p95 499 ms |
+| DB sau chạy | 150 vé COMPLETED, 600 dòng nhật ký |
+
+Đạt tiêu chí p95 < 1000 ms, 0 lỗi, 0 overbooking, 0 trùng số. **Cần nói rõ:** (1) độ trễ HTTP của bước *check-in* khi 150 người bấm **cùng một lúc** cao (p50 9,2 s, p95 9,8 s) nhiều khả năng do các yêu cầu xếp hàng chờ nhau (cấp số dưới khoá, ~15 lượt/giây; chưa đo để xác nhận nguyên nhân); đây là cú dồn tối đa không có thật ngoài đời (lượng check-in thực tế rải theo giờ hẹn) và chưa được tối ưu; (2) không có số đo trước các pha 1–6 được lưu lại nên **không so sánh hồi quy được**, đây là mốc để các thay đổi sau so với; (3) p99 ~1,4 s đến từ đuôi phân phối khi cả 5 phòng gọi số cùng lúc, chưa điều tra sâu.
+
+**Kiểm chứng:** `RUN_DB_TESTS=1 npm test` 136/136; sau khi dựng lại image `api`/`web` từ `main` đã merge: E2E API 126 đạt, E2E trình duyệt 74 đạt (0 lỗi, 0 bỏ qua). Hai dòng log console của E2E trình duyệt đã truy ra: 404 từ `POST /api/queue/check-in` là phép thử **cố ý** "mã vé không tồn tại"; thông báo 400 phía bệnh nhân không xuất hiện ở lần chạy có ghi URL (không tái hiện được, chưa xác định).
+
+**Còn tồn đọng:** `smoke:doctor`/`smoke:misc`/`smoke:content` (viết từ thời v1) lỗi vì cần dữ liệu nội dung mà CSDL demo không có (cẩm nang, phòng khám có giới thiệu, nhiều bác sĩ) — không phải hồi quy, đã được `npm test` + E2E thay thế; `scripts/legacy-fixture.js` chỉ chạy được trên schema trước pha 1 (dùng `backups/fixture-v2.sql`). Test `queue.analytics` (bản đồ nhiệt) phụ thuộc giờ trong ngày; 6b/6c chưa làm.
