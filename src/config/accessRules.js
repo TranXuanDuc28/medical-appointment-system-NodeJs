@@ -45,6 +45,8 @@ module.exports = {
     ["PUT", "/api/rbac/users/:id/role", [P.ROLE_ASSIGN]],
     ["PUT", "/api/rbac/users/:id/active", [P.USER_UPDATE]],
     ["GET", "/api/rbac/audit-logs", [P.AUDIT_READ]],
+    ["GET", "/api/settings", [P.SETTINGS_MANAGE]],
+    ["PUT", "/api/settings", [P.SETTINGS_MANAGE]],
 
     // ---- Bác sĩ (dữ liệu công khai cho trang đặt lịch + chatbot) ----
     ["GET", "/api/top-doctor-home", PUBLIC],

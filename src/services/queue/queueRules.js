@@ -53,7 +53,8 @@ const FROM = Object.freeze({
 
 const ACTIVE_STATUSES = [STATUS.WAITING, STATUS.CALLED, STATUS.IN_PROGRESS];
 
-const CONFIG = Object.freeze({
+// Mặc định (lấy từ biến môi trường nếu có). Giá trị đang dùng là CONFIG (đối tượng sống): quản trị viên ghi đè qua app_settings (settingsService).
+const CONFIG_DEFAULTS = Object.freeze({
   AUTO_NOSHOW_MIN: Math.max(1, Number(process.env.NOSHOW_TIMEOUT_MIN) || 10), // vé CALLED quá số phút này mà không ai xử lý => tự đánh vắng mặt
   MAX_CALLS: 3, // phải gọi đủ số lần này mới được đánh vắng mặt
   MAX_POSTPONE: 2, // số lần bệnh nhân được xin dời lượt
@@ -63,7 +64,20 @@ const CONFIG = Object.freeze({
   ELDERLY_BONUS_MIN: 30, // người cao tuổi/trẻ nhỏ được xếp sớm hơn 30 phút (ưu tiên có giới hạn, không chặn người đã hẹn)
   SELF_CHECKIN_EARLY_MIN: Math.max(0, Number(process.env.SELF_CHECKIN_EARLY_MIN) || 60), // bệnh nhân tự check-in được từ N phút trước giờ hẹn
   DEFAULT_DURATION_MIN: 15, // thời lượng khám mặc định khi chưa có dữ liệu
+  HEATMAP_YELLOW_MIN: Number(process.env.HEATMAP_YELLOW_MIN) > 0 ? Math.floor(Number(process.env.HEATMAP_YELLOW_MIN)) : 15, // bản đồ nhiệt: chờ từ mức này là vàng
+  HEATMAP_RED_MIN: (() => {
+    const yellow = Number(process.env.HEATMAP_YELLOW_MIN) > 0 ? Math.floor(Number(process.env.HEATMAP_YELLOW_MIN)) : 15;
+    return Number(process.env.HEATMAP_RED_MIN) > yellow ? Math.floor(Number(process.env.HEATMAP_RED_MIN)) : Math.max(30, yellow * 2);
+  })(), // ... và từ mức này là đỏ
 });
+const CONFIG = { ...CONFIG_DEFAULTS };
+/** Áp các giá trị số (chỉ khoá đã biết) vào CONFIG. Trả CONFIG. */
+const applyConfig = (values) => {
+  for (const [k, v] of Object.entries(values || {})) {
+    if (k in CONFIG_DEFAULTS && Number.isFinite(Number(v))) CONFIG[k] = Number(v);
+  }
+  return CONFIG;
+};
 
 const canTransition = (event, status) => (FROM[event] || []).includes(status);
 
@@ -134,6 +148,6 @@ const canSelfCheckInNow = (slotStart, now = new Date(), earlyMin = CONFIG.SELF_C
 const formatDisplayNo = (roomCode, seq) => `${String(roomCode).replace(/\s+/g, "").slice(0, 10)}-${String(seq).padStart(3, "0")}`;
 
 module.exports = {
-  STATUS, EVENT, FROM, ACTIVE_STATUSES, CONFIG,
+  STATUS, EVENT, FROM, ACTIVE_STATUSES, CONFIG, CONFIG_DEFAULTS, applyConfig,
   canTransition, QueueError, selfCheckInOpensAt, canSelfCheckInNow, computeSortAt, compareTickets, postponeSortAt, formatDisplayNo,
 };

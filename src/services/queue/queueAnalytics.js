@@ -13,10 +13,10 @@ const { QueueError, CONFIG } = require("./queueRules");
 
 const MAX_RANGE_DAYS = 92;
 
-/** Ngưỡng màu theo phút chờ dự kiến của người mới (cấu hình bằng env). */
+/** Ngưỡng màu theo phút chờ dự kiến của người mới (CONFIG: mặc định từ env, quản trị viên chỉnh được ở app_settings). */
 const thresholds = () => {
-  const yellow = Number(process.env.HEATMAP_YELLOW_MIN) > 0 ? Number(process.env.HEATMAP_YELLOW_MIN) : 15;
-  const red = Number(process.env.HEATMAP_RED_MIN) > yellow ? Number(process.env.HEATMAP_RED_MIN) : Math.max(30, yellow * 2);
+  const yellow = CONFIG.HEATMAP_YELLOW_MIN;
+  const red = CONFIG.HEATMAP_RED_MIN > yellow ? CONFIG.HEATMAP_RED_MIN : Math.max(30, yellow * 2);
   return { yellow, red };
 };
 

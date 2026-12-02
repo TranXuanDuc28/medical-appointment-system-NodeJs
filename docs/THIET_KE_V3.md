@@ -272,3 +272,19 @@ Migration `20261212000000-slots` (hoàn tác được).
 - `RUN_DB_TESTS=1 npm test`: 132/132 sau khi sửa 2 test dùng cột đếm cũ (tình trạng slot nay kiểm qua `refreshSlot`) và thêm test slot đóng/mở. E2E API 120 đạt, trình duyệt 70 đạt.
 - Lưu ý khi chạy E2E trình duyệt: mỗi lần chạy tiêu thụ lịch hẹn demo của `benhnhan2`; chạy lần hai liên tiếp mà không `demo-reset` thì một bước bị bỏ qua (không phải lỗi). Một lần chạy trình duyệt đầu tiên hết thời gian chờ ở bước heatmap của admin; chạy lại không tái hiện (thuộc loại không ổn định về thời gian của E2E, chưa tìm ra nguyên nhân).
 - Phạm vi: không cần thay đổi frontend (API giữ nguyên hình dạng), nên pha này chỉ có PR backend.
+
+### Pha 6a — cấu hình vận hành và dọn bảng lưu trữ (XONG 02/12)
+Pha 6 trong kế hoạch gốc gồm ba việc khác nhau về rủi ro; tách ra và làm phần giá trị cao, rủi ro thấp trước:
+- **6a (xong, mục này):** `app_settings` + màn quản trị cấu hình; bỏ `legacy_payments`.
+- **6b (chưa làm):** `clinics`/`clinic_translations` → `facility` một dòng, bỏ `clinic_id` khỏi `rooms`/`doctor_profiles`. Chạm các trang giới thiệu/đặt lịch theo cơ sở của bệnh nhân (danh sách phòng khám, chi tiết phòng khám, `facilities`/`packages`) nên cần quyết định giao diện, không chỉ đổi CSDL.
+- **6c (chưa làm):** bỏ lớp tương thích API (mã trạng thái S1–S6, `bookingData`, `legacy*`). Buộc sửa đồng bộ các màn bác sĩ/thu ngân/bệnh nhân và E2E; làm khi chốt giao diện.
+
+**6a — mô hình & hành vi** (migration `20261213000000-app-settings`, hoàn tác được):
+- `app_settings` (`key`, `value` JSON, `updated_by`, `updated_at`): mỗi dòng **ghi đè** một giá trị mặc định (mặc định lấy từ biến môi trường hoặc hằng số cũ); không có dòng = dùng mặc định. 11 tham số: tự đánh vắng, số lần gọi tối đa, số lần dời lượt, nhường khi dời, dời khi không có ai sau, ân hạn đến trễ, ưu tiên cao tuổi/trẻ nhỏ, mở cửa tự check-in, thời lượng khám mặc định, ngưỡng vàng/đỏ của bản đồ nhiệt.
+- `CONFIG` của hàng đợi chuyển từ đối tượng đóng băng sang **đối tượng sống**: sửa xong có hiệu lực ngay trong tiến trình, các tiến trình khác nạp lại mỗi 30 giây; giá trị hỏng/ngoài khoảng trong CSDL bị bỏ qua (về mặc định) thay vì làm hỏng hệ thống. Cập nhật kiểm từng khoá (số nguyên, khoảng cho phép), kiểm chéo đỏ > vàng, tất cả hoặc không gì cả; ghi nhật ký `SETTINGS_UPDATE`.
+- Quyền mới `settings:manage` (mặc định cho ADMIN), API `GET/PUT /api/settings`, màn `/system/settings` ("Cấu hình hàng đợi") trong menu quản trị.
+- Bỏ bảng `legacy_payments` (lưu trữ hoá đơn cũ; pha 5a đã đổ sang `invoices` và đối chiếu): **`down` chỉ dựng lại cấu trúc rỗng**, dữ liệu cũ chỉ còn ở bản sao lưu trước pha 6. Giữ `legacy_medical_records` vì bệnh án cũ không gắn lịch hẹn không thể thành `encounters`.
+
+**Kiểm chứng**
+- Dữ liệu mẫu: lên/xuống/lên 36/36 chỉ số khớp (11 dòng `legacy_payments` ↔ 11 hoá đơn trước khi bỏ). CSDL demo thật: sao lưu trước, 36/36 khớp (2 dòng lưu trữ ↔ 4 hoá đơn).
+- `RUN_DB_TESTS=1 npm test`: 136/136 (+4 test `settings`: danh sách, cập nhật/hoàn về mặc định/nạp lại, từ chối giá trị sai không ghi gì, cấu hình điều khiển hành vi thật — đổi ân hạn thì thứ tự xếp hàng đổi theo; sửa test ngưỡng nhiệt cho dùng `CONFIG` thay vì `process.env` đổi lúc chạy). E2E API 126 đạt, trình duyệt 74 đạt.
