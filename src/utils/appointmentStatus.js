@@ -1,33 +1,19 @@
 /**
- * TRẠNG THÁI LỊCH HẸN (v3 pha 3): thay dãy mã S1–S6 trộn ba vòng đời bằng
- *   - status        : vòng đời ĐẶT LỊCH   HELD → CONFIRMED → FULFILLED | CANCELLED | EXPIRED | NO_SHOW
- *   - billing_stage : giai đoạn THU TIỀN tạm thời của luồng cũ  NONE → EXAMINED → UNPAID → PAID
- *                     (CỘT TẠM: pha 5 chuyển sang hoá đơn `invoices` rồi bỏ cột này và các hàm tương thích bên dưới)
+ * TRẠNG THÁI LỊCH HẸN (v3): chỉ vòng đời ĐẶT LỊCH
+ *   HELD → CONFIRMED → FULFILLED | CANCELLED | EXPIRED | NO_SHOW
+ * Trạng thái THU TIỀN không còn ở lịch hẹn: nằm ở hoá đơn (invoices.status) gắn với lượt khám (pha 5a; cột tạm billing_stage đã bỏ).
  *
- * Các hàm `legacy*` cho phép phần code của luồng cũ (bác sĩ lập đơn → thu ngân) và lớp API tương thích giữ nguyên logic theo mã S-cũ
- * trong lúc bảng đã dùng mô hình mới. Chúng bị gỡ cùng lớp tương thích ở pha 5–6.
+ * Các hàm dưới đây chỉ phục vụ lớp API tương thích với giao diện cũ (mã S1–S6), bỏ cùng lớp legacy* ở pha 6:
+ *   S1 HELD · S2 CONFIRMED · S3 FULFILLED · S4 CANCELLED/EXPIRED/NO_SHOW; S5/S6 (đã/chưa thanh toán) do lớp tương thích suy ra từ hoá đơn.
  */
-const { Op } = require("sequelize");
-
 const STATUS = Object.freeze({
   HELD: "HELD", CONFIRMED: "CONFIRMED", FULFILLED: "FULFILLED", CANCELLED: "CANCELLED", EXPIRED: "EXPIRED", NO_SHOW: "NO_SHOW",
 });
-const BILLING = Object.freeze({ NONE: "NONE", EXAMINED: "EXAMINED", UNPAID: "UNPAID", PAID: "PAID" });
 
 /** Trạng thái đang GIỮ CHỖ trong slot (HELD chỉ tính khi chưa hết hạn giữ chỗ — xem bookingService.activeWhere). */
 const HOLDING = [STATUS.HELD, STATUS.CONFIRMED, STATUS.FULFILLED];
-/** Chuỗi nghiệp vụ: lịch đã xác nhận trở đi mới là quan hệ điều trị. */
+/** Lịch đã xác nhận trở đi mới là quan hệ điều trị. */
 const TREATING = [STATUS.CONFIRMED, STATUS.FULFILLED];
-
-// mã cũ <-> (status, billingStage)
-const FROM_LEGACY = {
-  S1: { status: STATUS.HELD, billingStage: BILLING.NONE },
-  S2: { status: STATUS.CONFIRMED, billingStage: BILLING.NONE },
-  S3: { status: STATUS.FULFILLED, billingStage: BILLING.EXAMINED },
-  S4: { status: STATUS.CANCELLED, billingStage: BILLING.NONE },
-  S5: { status: STATUS.FULFILLED, billingStage: BILLING.PAID },
-  S6: { status: STATUS.FULFILLED, billingStage: BILLING.UNPAID },
-};
 
 const LEGACY_LABELS = {
   S1: { keyMap: "S1", valueEn: "New", valueVi: "Lịch hẹn mới" },
@@ -38,33 +24,26 @@ const LEGACY_LABELS = {
   S6: { keyMap: "S6", valueEn: "UnPaid", valueVi: "Chưa thanh toán" },
 };
 
-/** (status, billingStage) -> mã cũ S1–S6 (hiển thị cho giao diện cũ). */
+/** status -> mã S cũ (FULFILLED = S3; lớp tương thích đổi thành S5/S6 khi biết hoá đơn). */
 const legacyCodeOf = (row) => {
   if (!row) return null;
-  const { status, billingStage } = row;
-  switch (status) {
+  switch (row.status) {
     case STATUS.HELD: return "S1";
     case STATUS.CONFIRMED: return "S2";
-    case STATUS.FULFILLED:
-      return billingStage === BILLING.PAID ? "S5" : billingStage === BILLING.UNPAID ? "S6" : "S3";
+    case STATUS.FULFILLED: return "S3";
     default: return "S4"; // CANCELLED, EXPIRED, NO_SHOW
   }
 };
 
-/** Mã cũ -> trường cập nhật {status, billingStage}. */
-const legacyUpdate = (code) => {
-  const m = FROM_LEGACY[code];
-  if (!m) throw new Error(`Mã trạng thái cũ không hợp lệ: ${code}`);
-  return { ...m };
+/** Mã S cũ -> status mới (để code/test cũ còn đặt statusId). S3/S5/S6 đều là FULFILLED. */
+const FROM_LEGACY = { S1: STATUS.HELD, S2: STATUS.CONFIRMED, S3: STATUS.FULFILLED, S4: STATUS.CANCELLED, S5: STATUS.FULFILLED, S6: STATUS.FULFILLED };
+const legacyStatus = (code) => {
+  const s = FROM_LEGACY[code];
+  if (!s) throw new Error(`Mã trạng thái cũ không hợp lệ: ${code}`);
+  return s;
 };
-
-/**
- * Điều kiện where tương đương \`statusId IN (codes)\` của mô hình cũ.
- * Trả về object có khoá [Op.or] — chỉ dùng được MỘT lần trong cùng một where (không trộn với [Op.or] khác).
- */
-const legacyWhere = (codes) => ({ [Op.or]: codes.map((c) => legacyUpdate(c)) });
 
 /** Lý do huỷ -> trạng thái đích (HOLD_EXPIRED → EXPIRED, NO_SHOW → NO_SHOW, còn lại CANCELLED). */
 const statusForCancel = (reason) => (reason === "HOLD_EXPIRED" ? STATUS.EXPIRED : reason === "NO_SHOW" ? STATUS.NO_SHOW : STATUS.CANCELLED);
 
-module.exports = { STATUS, BILLING, HOLDING, TREATING, LEGACY_LABELS, legacyCodeOf, legacyUpdate, legacyWhere, statusForCancel };
+module.exports = { STATUS, HOLDING, TREATING, LEGACY_LABELS, legacyCodeOf, legacyStatus, statusForCancel };

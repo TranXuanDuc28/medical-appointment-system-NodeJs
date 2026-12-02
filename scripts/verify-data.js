@@ -7,8 +7,7 @@
  *   node scripts/verify-data.js                              -> chỉ in các chỉ số hiện tại
  *
  * Mỗi chỉ số có hai cách tính: `v2` (schema hiện tại) và `v3` (schema đích, bổ sung dần ở từng pha).
- * Phiên bản schema được nhận biết từ sự có mặt của bảng `visits`. Chỉ số chưa có cách tính ở schema hiện tại sẽ bị bỏ qua
- * (in cảnh báo) chứ không tính là lệch, để mỗi pha chỉ phải hiện thực hoá phần mình đổi.
+ * Phiên bản schema được nhận biết từ sự có mặt của bảng `visits`. Chỉ số không tính được ở schema hiện tại bị coi là LỖI (bản cũ từng bỏ qua âm thầm nên có lần kiểm chứng rỗng).
  */
 require("dotenv").config({ quiet: true });
 const fs = require("fs");
@@ -60,14 +59,6 @@ const METRICS = {
         return kv(`SELECT CASE status WHEN 'EXPIRED' THEN 'CANCELLED' WHEN 'NO_SHOW' THEN 'CANCELLED' ELSE status END k, COUNT(*) n FROM ${t} GROUP BY k`);
       }
       return kv(`SELECT CASE status_code WHEN 'S1' THEN 'HELD' WHEN 'S2' THEN 'CONFIRMED' WHEN 'S4' THEN 'CANCELLED' ELSE 'FULFILLED' END k, COUNT(*) n FROM ${t} GROUP BY k`);
-    },
-  },
-  /** Giai đoạn thu tiền của luồng cũ (S3 chờ thu / S6 chưa thanh toán / S5 đã thanh toán): phải được bảo toàn qua pha 3. */
-  appointments_by_billing_stage: {
-    v2: async () => {
-      const t = await apptTable();
-      if (await hasColumn(t, "billing_stage")) return kv(`SELECT billing_stage k, COUNT(*) n FROM ${t} GROUP BY k`);
-      return kv(`SELECT CASE status_code WHEN 'S3' THEN 'EXAMINED' WHEN 'S6' THEN 'UNPAID' WHEN 'S5' THEN 'PAID' ELSE 'NONE' END k, COUNT(*) n FROM ${t} GROUP BY k`);
     },
   },
   /** Chi tiết lý do không còn hiệu lực (chỉ có từ pha 3a: CANCELLED / EXPIRED / NO_SHOW); trước đó suy ra từ cancel_reason. */
@@ -136,11 +127,45 @@ const METRICS = {
                      FROM queue_tickets t LEFT JOIN patients p ON p.id = t.patient_profile_id WHERE t.priority <> 'NORMAL' GROUP BY k`)),
   },
 
-  // --- tiền
-  /** v2: payments (mỗi dòng một hoá đơn kèm trạng thái thu theo paid_at). v3: invoices + payments. */
-  invoices_by_state: { v2: () => kv("SELECT IF(paid_at IS NULL, 'UNPAID', 'PAID') k, COUNT(*) n FROM payments GROUP BY k") },
-  invoiced_amount: { v2: () => one("SELECT COALESCE(SUM(amount),0) FROM payments") },
-  paid_amount: { v2: () => one("SELECT COALESCE(SUM(amount),0) FROM payments WHERE paid_at IS NOT NULL") },
+  // --- tiền. Trước pha 5a: bảng payments (mỗi dòng một hoá đơn). Từ pha 5a: invoices + invoice_items + payments (giao dịch)
+  invoices_by_state: {
+    v2: async () => ((await hasTable("invoices"))
+      ? kv("SELECT status k, COUNT(*) n FROM invoices GROUP BY status")
+      : kv("SELECT IF(paid_at IS NULL, 'UNPAID', 'PAID') k, COUNT(*) n FROM payments GROUP BY k")),
+  },
+  invoiced_amount: {
+    v2: async () => ((await hasTable("invoices")) ? one("SELECT COALESCE(SUM(total),0) FROM invoices") : one("SELECT COALESCE(SUM(amount),0) FROM payments")),
+  },
+  paid_amount: {
+    v2: async () => ((await hasTable("invoices")) ? one("SELECT COALESCE(SUM(amount),0) FROM payments") : one("SELECT COALESCE(SUM(amount),0) FROM payments WHERE paid_at IS NOT NULL")),
+  },
+  /** Trạng thái thu tiền của lịch hẹn ĐÃ KHÁM: PAID / NOT_PAID (chưa thu hoặc chưa có hoá đơn) / NONE (chưa khám). Gộp S3+S6 cũ thành NOT_PAID. */
+  appointments_by_payment_state: {
+    v2: async () => {
+      const t = await apptTable();
+      if (await hasTable("invoices")) {
+        return kv(`SELECT CASE WHEN a.status <> 'FULFILLED' THEN 'NONE' WHEN i.status = 'PAID' THEN 'PAID' ELSE 'NOT_PAID' END k, COUNT(*) n
+                     FROM ${t} a LEFT JOIN visits v ON v.appointment_id = a.id LEFT JOIN invoices i ON i.visit_id = v.id GROUP BY k`);
+      }
+      return kv(`SELECT CASE billing_stage WHEN 'PAID' THEN 'PAID' WHEN 'NONE' THEN 'NONE' ELSE 'NOT_PAID' END k, COUNT(*) n FROM ${t} GROUP BY k`);
+    },
+  },
+  /** Bất biến (phải = 0) từ pha 5a. */
+  invoice_total_mismatch: {
+    v2: async () => ((await hasTable("invoices"))
+      ? one("SELECT COUNT(*) FROM (SELECT i.id FROM invoices i LEFT JOIN invoice_items x ON x.invoice_id = i.id GROUP BY i.id, i.total HAVING COALESCE(SUM(x.line_total),0) <> i.total) q")
+      : 0),
+  },
+  paid_invoice_without_payment: {
+    v2: async () => ((await hasTable("invoices"))
+      ? one("SELECT COUNT(*) FROM (SELECT i.id FROM invoices i LEFT JOIN payments p ON p.invoice_id = i.id WHERE i.status = 'PAID' GROUP BY i.id, i.total HAVING COALESCE(SUM(p.amount),0) < i.total) q")
+      : 0),
+  },
+  unpaid_invoice_with_full_payment: {
+    v2: async () => ((await hasTable("invoices"))
+      ? one("SELECT COUNT(*) FROM (SELECT i.id FROM invoices i JOIN payments p ON p.invoice_id = i.id WHERE i.status = 'UNPAID' GROUP BY i.id, i.total HAVING SUM(p.amount) >= i.total AND i.total > 0) q")
+      : 0),
+  },
   medical_records: { v2: () => one("SELECT COUNT(*) FROM medical_records") },
 };
 
@@ -148,8 +173,9 @@ const snapshot = async () => {
   const version = (await hasTable("visits")) ? "v3" : "v2";
   const out = { schema: version, takenAt: new Date().toISOString(), metrics: {}, skipped: [] };
   for (const [name, m] of Object.entries(METRICS)) {
-    if (!m[version]) { out.skipped.push(name); continue; }
-    out.metrics[name] = await m[version]();
+    const impl = m[version] || m.v2; // các chỉ số tự nhận biết schema (v2 = cách tính thích ứng), chưa có cách riêng cho v3
+    if (!impl) { out.skipped.push(name); continue; }
+    out.metrics[name] = await impl();
   }
   return out;
 };
@@ -170,12 +196,12 @@ const sortKeys = (v) => (v && typeof v === "object" ? Object.fromEntries(Object.
       let bad = 0;
       console.log(`So sánh: trước (schema ${before.schema}, ${before.takenAt}) ↔ nay (schema ${now.schema})`);
       for (const name of Object.keys(before.metrics)) {
-        if (!(name in now.metrics)) { console.log(`  ?  ${name}: chưa có cách tính ở schema ${now.schema} (bỏ qua)`); continue; }
+        if (!(name in now.metrics)) { bad++; console.log(`  ✗  ${name}: không tính được ở schema ${now.schema} — kiểm chứng KHÔNG hợp lệ`); continue; }
         const ok = same(before.metrics[name], now.metrics[name]);
         if (!ok) bad++;
         console.log(`  ${ok ? "✓" : "✗"}  ${name}${ok ? "" : `: trước ${JSON.stringify(before.metrics[name])} ≠ nay ${JSON.stringify(now.metrics[name])}`}`);
       }
-      for (const name of ["overbooked_slots", "duplicate_queue_numbers", "walk_in_tickets_without_patient"]) if (now.metrics[name]) { bad++; console.log(`  ✗  bất biến ${name} phải bằng 0 nhưng là ${now.metrics[name]}`); }
+      for (const name of ["overbooked_slots", "duplicate_queue_numbers", "walk_in_tickets_without_patient", "invoice_total_mismatch", "paid_invoice_without_payment", "unpaid_invoice_with_full_payment"]) if (now.metrics[name]) { bad++; console.log(`  ✗  bất biến ${name} phải bằng 0 nhưng là ${now.metrics[name]}`); }
       console.log(bad ? `\n❌ ${bad} chỉ số lệch` : "\n✅ Mọi chỉ số khớp");
       process.exitCode = bad ? 1 : 0;
     } else if (!saveTo) {

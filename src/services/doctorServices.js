@@ -9,8 +9,10 @@ const payOS = require("../config/payos");
 const { sendPushNotification } = require("../config/firebase");
 const { getTokens } = require("./deviceTokenService");
 const { msToDate, dateToMs } = require("../utils/dateKey");
-const { legacyWhere, legacyUpdate, legacyCodeOf } = require("../utils/appointmentStatus");
-const { cashierOf, bookingOf, scheduleOf } = require("../utils/legacyShapes");
+const { STATUS: AP, LEGACY_LABELS } = require("../utils/appointmentStatus");
+const billing = require("./billingService");
+const queueEngine = require("./queue/queueService");
+const { bookingOf, scheduleOf } = require("../utils/legacyShapes");
 const {
   imageToString,
   loadDoctorBundle,
@@ -388,10 +390,11 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
 
   let where;
   if (isCashier) {
-    where = { ...legacyWhere(["S5", "S6"]) };
+    // Thu ngân: lịch hẹn đã có hoá đơn (lượt khám đã hoàn thành), cả đã và chưa thanh toán
+    where = { id: { [Op.in]: db.sequelize.literal("(SELECT v.appointment_id FROM visits v JOIN invoices i ON i.visit_id = v.id WHERE v.appointment_id IS NOT NULL)") } };
     if (!allDates) where.workDate = workDate;
   } else {
-    where = { ...legacyWhere(["S2", "S3"]), doctorId, workDate };
+    where = { status: { [Op.in]: [AP.CONFIRMED, AP.FULFILLED] }, doctorId, workDate };
   }
   // Ngày không hợp lệ => không khớp bản ghi nào (như so sánh chuỗi cũ)
   if (!allDates && !workDate) return { errCode: 0, data: [] };
@@ -406,7 +409,6 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
     },
     { model: db.AllCode, as: "timeTypeDataPatient", attributes: LABELS },
   ];
-  if (isCashier) include.push({ model: db.Payment, as: "bookingData", required: false });
 
   const rows = await db.Appointment.findAll({
     where,
@@ -416,6 +418,14 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
   });
   const plains = rows.map((r) => r.get({ plain: true }));
   const bundle = await loadDoctorBundle(plains.map((p) => p.doctorId), lang);
+  // Thu ngân: hoá đơn (kèm dòng, giao dịch) của từng lịch hẹn, tải một lần
+  const invoiceByAppointment = new Map();
+  if (isCashier && plains.length) {
+    const visits = await db.Visit.findAll({ where: { bookingId: { [Op.in]: plains.map((p) => p.id) } }, attributes: ["id", "bookingId"], raw: true });
+    const byVisit = new Map(visits.map((v) => [Number(v.id), Number(v.bookingId)]));
+    const invs = visits.length ? await db.Invoice.findAll({ where: { visitId: { [Op.in]: visits.map((v) => v.id) } }, include: [{ model: db.InvoiceItem, as: "items" }, { model: db.Payment, as: "payments" }], raw: false }) : [];
+    for (const i of invs) invoiceByAppointment.set(byVisit.get(Number(i.visitId)), i);
+  }
 
   const data = [];
   for (const p of plains) {
@@ -423,7 +433,11 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
     // Nhánh bác sĩ: Doctor_Infor là INNER JOIN trong code cũ; nhánh thu ngân: required:false
     if (!entry && !isCashier) continue;
     const b = legacyBooking(p);
-    if (isCashier) b.bookingData = p.bookingData ? cashierOf(p.bookingData) : null;
+    if (isCashier) {
+      const inv = invoiceByAppointment.get(Number(p.id));
+      b.bookingData = inv ? invoiceAsLegacyPayment(inv, p.id) : null;
+      if (inv) { b.statusId = inv.status === "PAID" ? "S5" : "S6"; b.statusDataPatient = LEGACY_LABELS[b.statusId]; }
+    }
     if (entry) {
       const info = legacyDoctorInfor(entry, lang, { noLookups: true });
       info.doctorData = { firstName: entry.profile.doctorData && entry.profile.doctorData.firstName, lastName: entry.profile.doctorData && entry.profile.doctorData.lastName };
@@ -462,14 +476,20 @@ const parseBreakdown = (description) => {
   }
 };
 
-/** Tạo/cập nhật Payment của 1 booking (UNIQUE booking_id). */
-const upsertPayment = async (bookingId, values, transaction) => {
-  const exist = await db.Payment.findOne({ where: { bookingId }, transaction, lock: transaction ? transaction.LOCK.UPDATE : undefined, raw: false });
-  if (exist) {
-    await exist.update(values, { transaction });
-    return exist;
-  }
-  return db.Payment.create({ bookingId, ...values }, { transaction });
+/** Hoá đơn -> hình dạng "Cashier" của API cũ (totalPrice là CHUỖI số tiền, kèm trường sai chính tả totalPrire do lịch sử). */
+const invoiceAsLegacyPayment = (inv, appointmentId) => {
+  const pays = (inv.payments || []).map((p) => (typeof p.get === "function" ? p.get({ plain: true }) : p));
+  const pay = pays.length ? pays[pays.length - 1] : null;
+  const total = Number(inv.total) || 0;
+  const fees = billing.feeSplit(inv.items);
+  const when = pay ? pay.paidAt : inv.issuedAt;
+  return {
+    id: inv.id, bookingId: String(appointmentId), cashier: pay ? pay.cashierName : "Chờ thanh toán",
+    date: when ? Math.floor(new Date(when).getTime() / 1000) : null,
+    totalPrire: String(total), totalPrice: String(total), paymentMethod: pay ? pay.method : "CASH",
+    description: JSON.stringify({ examinationFee: fees.examinationFee, medicineFee: fees.medicineFee, totalFee: total, medicinesCount: fees.medicinesCount, ...(pay && pay.note ? { note: pay.note } : {}) }),
+    createdAt: inv.issuedAt, updatedAt: inv.updatedAt,
+  };
 };
 
 let sendRemedyService = async (data) => {
@@ -480,7 +500,7 @@ let sendRemedyService = async (data) => {
     doctorId: data.doctorId,
     bookedByUserId: data.patientId,
     timeType: data.timeType,
-    ...legacyWhere(["S2"]),
+    status: { [Op.in]: [AP.CONFIRMED, AP.FULFILLED] }, // đã khám xong (FULFILLED) vẫn cho lập/sửa đơn khi hoá đơn chưa thu
   };
   if (data.date) {
     const wd = msToDate(data.date);
@@ -504,50 +524,35 @@ let sendRemedyService = async (data) => {
   const timeString = buildTimeBooking({ timeLabel: timeRow && timeRow.valueVi, workDate: appointment.workDate });
   const doctorName = `${(doctorUser && doctorUser.firstName) || ""} ${(doctorUser && doctorUser.lastName) || ""}`.trim();
 
-  // 1. Tính toán chi phí chính xác
+  // 1. Tính toán chi phí
   const defaultPrice = entry ? await priceNumber(entry.profile.priceId) : null;
   const examinationFee = Number(data.examinationPrice || defaultPrice || 300000);
-  const medicineFee =
-    Number(data.medicinePrice) ||
-    (data.prescription || []).reduce(
-      (sum, med) => sum + (Number(med.total) || Number(med.quantity || 1) * Number(med.price || 0)),
-      0
-    );
-  const totalFee = Number(data.totalPrice) || examinationFee + medicineFee;
-  const breakdownJson = JSON.stringify({
-    examinationFee,
-    medicineFee,
-    totalFee,
-    medicinesCount: (data.prescription || []).length,
-  });
-
-  // 2. Đổi trạng thái S2 -> S3 và tạo/cập nhật hoá đơn tạm cho quầy Thu ngân (một giao dịch)
-  const moved = await db.sequelize.transaction(async (t) => {
-    const [affected] = await db.Appointment.update(
-      legacyUpdate("S3"),
-      { where: { id: appointment.id, ...legacyWhere(["S2"]) }, transaction: t }
-    );
-    if (!affected) return false; // đã có yêu cầu khác xử lý
-    const exist = await db.Payment.findOne({ where: { bookingId: appointment.id }, transaction: t, lock: t.LOCK.UPDATE, raw: false });
-    if (exist) {
-      await exist.update({ amount: totalFee, description: breakdownJson }, { transaction: t });
-    } else {
-      await db.Payment.create(
-        {
-          bookingId: appointment.id,
-          cashier: "Chờ thanh toán",
-          amount: totalFee,
-          paymentMethod: "CASH",
-          description: breakdownJson,
-        },
-        { transaction: t }
-      );
-    }
-    return true;
-  });
-  if (!moved) {
-    return { errCode: 2, errMessage: "Appointment not found or already processed" };
+  const lines = (data.prescription || [])
+    .filter((m) => m && (m.name || m.label))
+    .map((m) => ({ description: String(m.name || m.label), quantity: Math.max(1, Math.floor(Number(m.quantity) || 1)), unitPrice: Math.round(Number(m.price) || (Number(m.total) || 0) / Math.max(1, Number(m.quantity) || 1)) }));
+  let medicineFee = lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
+  if (lines.length === 0 && Number(data.medicinePrice) > 0) { // chỉ có tổng tiền thuốc, không có chi tiết
+    lines.push({ description: "Thuốc", quantity: 1, unitPrice: Math.round(Number(data.medicinePrice)) });
+    medicineFee = lines[0].unitPrice;
   }
+  const totalFee = examinationFee + medicineFee;
+
+  // 2. Lập đơn trên LƯỢT KHÁM của lịch hẹn (v3: mọi lần khám là một lượt khám): hoàn thành lượt khám nếu đang khám, rồi đặt tiền khám + dòng thuốc cho hoá đơn.
+  const visit = await db.Visit.findOne({ where: { bookingId: appointment.id }, raw: true });
+  if (!visit) return { errCode: 3, errMessage: "Bệnh nhân chưa check-in nên chưa có lượt khám để lập đơn thuốc" };
+  if (visit.status === "IN_PROGRESS") {
+    await queueEngine.finishTicket({ ticketId: visit.id, actor: { id: Number(data.doctorId), permissions: new Set() } });
+  } else if (visit.status !== "COMPLETED") {
+    return { errCode: 3, errMessage: "Cần bấm 'Bắt đầu khám' ở hàng đợi trước khi lập đơn thuốc" };
+  }
+  const invoice = await db.sequelize.transaction(async (t) => {
+    const inv = await billing.createInvoice({ visitId: visit.id, doctorId: appointment.doctorId }, t);
+    if (inv.status !== "UNPAID") return null;
+    await billing.setExamFee(inv.id, examinationFee, t);
+    await billing.setMedicines(inv.id, lines, t);
+    return inv;
+  });
+  if (!invoice) return { errCode: 2, errMessage: "Appointment not found or already processed" };
 
   // Prepare job data for worker to process asynchronously
   const jobData = {
@@ -592,24 +597,10 @@ let sendRemedyService = async (data) => {
   return { errCode: 0, errMessage: "Send remedy queued successfully!" };
 };
 
+/** Bước "gửi hoá đơn sang thu ngân" của luồng cũ không còn: hoá đơn có từ lúc hoàn thành lượt khám và thu ngân thấy ngay. Giữ endpoint để giao diện cũ không lỗi. */
 let postMedicalAppointmentStatus = async (data) => {
   if (!data.doctorId || !data.patientId || !data.timeType) {
     return { errCode: 1, errMessage: "Missing required parameters" };
-  }
-  const where = {
-    doctorId: data.doctorId,
-    bookedByUserId: data.patientId,
-    timeType: data.timeType,
-    ...legacyWhere(["S3"]), // đã khám xong
-  };
-  if (data.date) {
-    const wd = msToDate(data.date);
-    if (wd) where.workDate = wd;
-  }
-  const appointment = await db.Appointment.findOne({ where, order: [["workDate", "ASC"], ["id", "ASC"]], raw: true });
-  if (appointment) {
-    // S6 = Status UnPaid (chỉ chuyển nếu vẫn đang S3)
-    await db.Appointment.update(legacyUpdate("S6"), { where: { id: appointment.id, ...legacyWhere(["S3"]) } });
   }
   return { errCode: 0, errMessage: "Update medical appointments succeed!" };
 };
@@ -622,7 +613,7 @@ let sendPayment = async (data, io) => {
     doctorId: data.doctorId,
     bookedByUserId: data.patientId,
     timeType: data.timeType,
-    ...legacyWhere(["S6"]),
+    status: AP.FULFILLED,
   };
   if (data.bookingId && Number.isSafeInteger(Number(data.bookingId))) where.id = Number(data.bookingId);
   else if (data.bookingDate) {
@@ -632,48 +623,12 @@ let sendPayment = async (data, io) => {
   const appointment = await db.Appointment.findOne({ where, order: [["workDate", "ASC"], ["id", "ASC"]], raw: true });
 
   if (appointment) {
-    const paid = await db.sequelize.transaction(async (t) => {
-      const [affected] = await db.Appointment.update(
-        legacyUpdate("S5"),
-        { where: { id: appointment.id, ...legacyWhere(["S6"]) }, transaction: t }
-      );
-      if (!affected) return false;
-
-      const existPayment = await db.Payment.findOne({ where: { bookingId: appointment.id }, transaction: t, lock: t.LOCK.UPDATE, raw: true });
-      const breakdown = parseBreakdown(existPayment && existPayment.description);
-      const examPrice =
-        data.examinationPrice !== undefined
-          ? Number(data.examinationPrice)
-          : breakdown.examinationFee !== undefined
-          ? Number(breakdown.examinationFee)
-          : Number(data.totalPrice || 0);
-      const medPrice =
-        data.medicinePrice !== undefined
-          ? Number(data.medicinePrice)
-          : breakdown.medicineFee !== undefined
-          ? Number(breakdown.medicineFee)
-          : 0;
-      const finalTotal = Number(data.totalPrice || examPrice + medPrice);
-
-      await upsertPayment(
-        appointment.id,
-        {
-          cashier: data.cashier || "Thu ngân",
-          paidAt: parseTxnTime(data.date),
-          amount: finalTotal,
-          paymentMethod: data.paymentMethod || "CASH",
-          description: JSON.stringify({
-            examinationFee: examPrice,
-            medicineFee: medPrice,
-            totalFee: finalTotal,
-            medicinesCount: breakdown.medicinesCount || 0,
-            note: data.description || breakdown.note || "Thanh toán viện phí",
-          }),
-        },
-        t
-      );
-      return true;
-    });
+    // Thu đúng tổng hoá đơn (số tiền do client gửi không được tin)
+    const inv = await billing.invoiceOfAppointment(appointment.id);
+    const r = inv && inv.status === "UNPAID"
+      ? await billing.payInvoice({ invoiceId: inv.id, method: data.paymentMethod || "CASH", cashier: { name: data.cashier || "Thu ngân" }, paidAt: parseTxnTime(data.date), note: data.description || "Thanh toán viện phí" })
+      : { status: "invalid_state" };
+    const paid = r.status === "ok";
 
     if (paid) {
       // Emit PAYMENT_CONFIRMED to cashier and patient
@@ -747,80 +702,58 @@ let getListGDPR = () => {
   });
 };
 
-// Chỉ lịch ĐÃ KHÁM xong (S3 chờ thu ngân / S6 chưa thanh toán) mới nhận thanh toán online.
-// S2 (chưa khám) không có hoá đơn nên không được phép: nếu không, ai chuyển 1.000đ với nội dung BOOKING<id> cũng khiến lịch bị đánh dấu "đã thanh toán".
-const PAYABLE_STATUSES = ["S3", "S6"];
-
 /**
  * Ghi nhận thanh toán online cho booking (PayOS/Casso). IDEMPOTENT:
  *  - cùng gatewayRef (UNIQUE) đã xử lý => 'duplicate', không làm gì thêm;
  *  - booking đã S5 và đã có Payment đã trả => 'duplicate'.
  * Trả { status: 'ok' | 'duplicate' | 'not_found' | 'invalid_state' | 'no_invoice' | 'amount_mismatch' }.
  */
-let updateBookingPaymentStatus = async (bookingId, amount, transactionDateTime, io, gatewayRef) => {
+let updateBookingPaymentStatus = async (bookingId, amount, transactionDateTime, io, gatewayRef, { invoiceId } = {}) => {
   const id = Number(bookingId);
-  if (!Number.isSafeInteger(id) || id <= 0) return { status: "not_found" };
+  const invId = Number(invoiceId);
+  if (!(Number.isSafeInteger(id) && id > 0) && !(Number.isSafeInteger(invId) && invId > 0)) return { status: "not_found" };
   const paidAmount = Number(amount) || 0;
   const ref = gatewayRef ? String(gatewayRef).slice(0, 64) : null;
 
   let result;
   try {
     result = await db.sequelize.transaction(async (t) => {
-      const booking = await db.Appointment.findOne({
-        where: { id },
-        include: [{ model: db.User, as: "patientData", attributes: ["id", "email", "firstName", "lastName"] }],
-        transaction: t,
-        lock: { level: t.LOCK.UPDATE, of: db.Appointment },
-        raw: false,
-      });
-      if (!booking) return { status: "not_found" };
-
-      if (ref) {
-        const dup = await db.Payment.findOne({ where: { gatewayRef: ref }, attributes: ["id"], transaction: t, raw: true });
-        if (dup) return { status: "duplicate" };
+      // Xác định hoá đơn: theo mã hoá đơn (INV<id>) hoặc theo lịch hẹn (BOOKING<id>, link cũ)
+      let appointment = null;
+      let inv;
+      if (Number.isSafeInteger(invId) && invId > 0) {
+        inv = await db.Invoice.findOne({ where: { id: invId }, raw: false, transaction: t });
+        if (!inv) return { status: "not_found" };
+        const v = await db.Visit.findOne({ where: { id: inv.visitId }, attributes: ["bookingId"], raw: true, transaction: t });
+        if (v && v.bookingId) appointment = await db.Appointment.findOne({ where: { id: v.bookingId }, include: [{ model: db.User, as: "patientData", attributes: ["id", "email", "firstName", "lastName"] }], raw: false, transaction: t });
+      } else {
+        appointment = await db.Appointment.findOne({
+          where: { id }, include: [{ model: db.User, as: "patientData", attributes: ["id", "email", "firstName", "lastName"] }], transaction: t, raw: false,
+        });
+        if (!appointment) return { status: "not_found" };
+        // Lịch chưa khám xong: ai chuyển 1.000đ với nội dung BOOKING<id> cũng không được đánh dấu "đã thanh toán"
+        if (appointment.status !== AP.FULFILLED) {
+          if (ref && (await db.Payment.count({ where: { gatewayRef: ref }, transaction: t }))) return { status: "duplicate" };
+          return { status: "invalid_state", current: appointment.statusId };
+        }
+        inv = await billing.invoiceOfAppointment(appointment.id, t);
+        if (!inv) return { status: "no_invoice" };
       }
-
-      const exist = await db.Payment.findOne({ where: { bookingId: id }, transaction: t, lock: t.LOCK.UPDATE, raw: true });
-      if (booking.statusId === "S5" && exist && exist.paidAt) return { status: "duplicate" };
-      if (!PAYABLE_STATUSES.includes(booking.statusId)) return { status: "invalid_state", current: booking.statusId };
-
-      // BẮT BUỘC có hoá đơn (do bác sĩ lập khi kê đơn) và số tiền thực nhận phải đủ hoá đơn đó
-      if (!exist || !(Number(exist.amount) > 0)) return { status: "no_invoice" };
-      if (paidAmount < Number(exist.amount)) {
-        return { status: "amount_mismatch", expected: Number(exist.amount), got: paidAmount };
-      }
-
-      const breakdown = parseBreakdown(exist && exist.description);
-      await db.Appointment.update(legacyUpdate("S5"), { where: { id }, transaction: t });
-      await upsertPayment(
-        id,
-        {
-          cashier: "Cổng PayOS / Casso",
-          paidAt: parseTxnTime(transactionDateTime),
-          amount: paidAmount,
-          paymentMethod: "TRANSFER_QR",
-          gatewayRef: ref,
-          description: JSON.stringify({
-            examinationFee: breakdown.examinationFee || paidAmount,
-            medicineFee: breakdown.medicineFee || 0,
-            totalFee: paidAmount,
-            medicinesCount: breakdown.medicinesCount || 0,
-            note: `Thanh toán trực tuyến mã BOOKING${id}`,
-          }),
-        },
-        t
-      );
-      const patient = booking.patientData ? booking.patientData.get({ plain: true }) : null;
-      return { status: "ok", doctorId: booking.doctorId, patient };
+      const r = await billing.payInvoice({
+        invoiceId: inv.id, method: "TRANSFER_QR", amount: paidAmount, gatewayRef: ref, paidAt: parseTxnTime(transactionDateTime),
+        cashier: { name: "Cổng PayOS / Casso" }, note: `Thanh toán trực tuyến mã ${invId > 0 ? `INV${inv.id}` : `BOOKING${id}`}`,
+      }, t);
+      if (r.status !== "ok") return r;
+      const patient = appointment && appointment.patientData ? appointment.patientData.get({ plain: true }) : null;
+      return { status: "ok", doctorId: appointment ? appointment.doctorId : null, patient };
     });
   } catch (e) {
-    // Hai webhook song song cùng gatewayRef: UNIQUE chặn bản thứ hai
     if (e && e.name === "SequelizeUniqueConstraintError") return { status: "duplicate" };
     throw e;
   }
   if (result.status !== "ok") {
     // Tiền có thể đã vào tài khoản nhưng không ghi nhận được: log để đối soát thủ công
-    if (result.status !== "duplicate") console.warn(`⚠️ [Payment] Không ghi nhận thanh toán booking ${id} (${result.status}), số tiền ${paidAmount}, ref ${ref}`);
+    if (result.status !== "duplicate") console.warn(`⚠️ [Payment] Không ghi nhận thanh toán ${invId > 0 ? "hoá đơn " + invId : "booking " + id} (${result.status}), số tiền ${paidAmount}, ref ${ref}`);
     return result;
   }
 
@@ -919,18 +852,20 @@ let postConfirmPayment = async (inputData, io) => {
   }
 
   const description = paymentData.description || "";
-  const match = String(description).match(/BOOKING[:\s#\-_]*(\d+)/i);
+  const match = String(description).match(/(BOOKING|INV)[:\s#\-_]*(\d+)/i);
 
   if (!match) {
-    console.warn("Không tìm thấy bookingId trong description:", description);
+    console.warn("Không tìm thấy mã lịch hẹn/hoá đơn trong description:", description);
     return { error: 0, errCode: 0, message: "Webhook processed (no matching booking pattern)" };
   }
 
-  const bookingId = match[1];
+  const isInvoiceCode = match[1].toUpperCase() === "INV";
+  const bookingId = isInvoiceCode ? null : match[2];
+  const invoiceCodeId = isInvoiceCode ? match[2] : null;
   const amount = paymentData.amount;
   const transactionDateTime = paymentData.transactionDateTime || paymentData.when || new Date().toISOString();
 
-  const res = await updateBookingPaymentStatus(bookingId, amount, transactionDateTime, io, gatewayRefOf(paymentData));
+  const res = await updateBookingPaymentStatus(bookingId, amount, transactionDateTime, io, gatewayRefOf(paymentData), { invoiceId: invoiceCodeId });
 
   if (res.status === "ok" || res.status === "duplicate") {
     return {
@@ -940,7 +875,7 @@ let postConfirmPayment = async (inputData, io) => {
       message: "Success",
     };
   }
-  return { error: 0, errCode: 2, errMessage: REASON_MESSAGES[res.status](bookingId) };
+  return { error: 0, errCode: 2, errMessage: REASON_MESSAGES[res.status](bookingId || `INV${invoiceCodeId}`) };
 };
 
 // Create PayOS Payment Link
@@ -959,29 +894,25 @@ let createPayOSPaymentLink = (data) => {
         return resolve({ errCode: 1, errMessage: "Missing required parameters: bookingId" });
       }
 
-      // Số tiền LẤY TỪ HOÁ ĐƠN trong DB (do bác sĩ lập), không tin giá trị client gửi lên
-      const booking = await db.Appointment.findOne({ where: { id: idNum }, attributes: ["id", "status", "billingStage"], raw: true });
-      if (booking) booking.statusId = legacyCodeOf(booking);
-      if (!booking) return resolve({ errCode: 3, errMessage: "Không tìm thấy lịch hẹn" });
-      if (booking.statusId === "S5") return resolve({ errCode: 4, errMessage: "Lịch hẹn này đã được thanh toán" });
-      if (!PAYABLE_STATUSES.includes(booking.statusId)) {
-        return resolve({ errCode: 4, errMessage: "Lịch hẹn chưa khám xong nên chưa thể thanh toán" });
-      }
-      const invoice = await db.Payment.findOne({ where: { bookingId: idNum }, attributes: ["amount"], raw: true });
-      const invoiceAmount = invoice ? Number(invoice.amount) : 0;
+      // Số tiền LẤY TỪ HOÁ ĐƠN trong DB (lập khi hoàn thành lượt khám), không tin giá trị client gửi lên
+      const appointment = await db.Appointment.findOne({ where: { id: idNum }, attributes: ["id", "status"], raw: true });
+      if (!appointment) return resolve({ errCode: 3, errMessage: "Không tìm thấy lịch hẹn" });
+      if (appointment.status !== AP.FULFILLED) return resolve({ errCode: 4, errMessage: "Lịch hẹn chưa khám xong nên chưa thể thanh toán" });
+      const invoice = await billing.invoiceOfAppointment(idNum);
+      if (invoice && invoice.status === "PAID") return resolve({ errCode: 4, errMessage: "Lịch hẹn này đã được thanh toán" });
+      const invoiceAmount = invoice && invoice.status === "UNPAID" ? Number(invoice.total) : 0;
       if (!(invoiceAmount > 0)) return resolve({ errCode: 4, errMessage: "Lịch hẹn chưa có hoá đơn" });
 
-      const bookingId = idNum;
       const amount = invoiceAmount;
       // orderCode phải là số <= 9007199254740991 và duy nhất cho mỗi link.
-      // Booking id giờ là số nguyên: orderCode = id * 1e6 + 6 chữ số ngẫu nhiên (suy ra được booking, vẫn không trùng khi tạo lại link).
+      // Mã hoá đơn là số nguyên: orderCode = id * 1e6 + 6 chữ số ngẫu nhiên (suy ra được hoá đơn, vẫn không trùng khi tạo lại link).
       const suffix = Math.floor(100000 + Math.random() * 900000);
       const orderCode =
-        idNum * 1e6 + suffix <= Number.MAX_SAFE_INTEGER
-          ? idNum * 1e6 + suffix
+        Number(invoice.id) * 1e6 + suffix <= Number.MAX_SAFE_INTEGER
+          ? Number(invoice.id) * 1e6 + suffix
           : Number(String(Date.now()).slice(-6) + Math.floor(1000 + Math.random() * 9000));
-      // Nội dung cố định BOOKING<id> (webhook dựa vào đây để biết booking), không nhận từ client
-      const desc = `BOOKING${bookingId}`.slice(0, 25);
+      // Nội dung cố định INV<mã hoá đơn> (webhook dựa vào đây để biết hoá đơn; link cũ BOOKING<id> vẫn được nhận), không nhận từ client
+      const desc = `INV${invoice.id}`.slice(0, 25);
 
       // returnUrl/cancelUrl chỉ nhận địa chỉ thuộc frontend của hệ thống (chống chuyển hướng sang trang lạ)
       const front = String(process.env.URL_REACT || "http://localhost:3000").replace(/\/+$/, "");
@@ -1070,20 +1001,23 @@ let handlePayOSWebhook = async (webhookBody, io) => {
   console.log("👉 [PayOS Webhook] Nội dung giao dịch (description):", rawDescription);
 
   // Hỗ trợ BOOKING123, BOOKING 123, BOOKING: 123, BOOKING#123, BOOKING-123 (booking id là số nguyên)
-  const match = String(rawDescription).match(/BOOKING[:\s#\-_]*(\d+)/i);
-  let bookingId = match ? match[1] : null;
+  // Mã mới INV<mã hoá đơn> (link PayOS tạo từ pha 5a); BOOKING<id> chỉ còn để nhận link cũ đã phát hành.
+  const match = String(rawDescription).match(/(BOOKING|INV)[:\s#\-_]*(\d+)/i);
+  const isInvoiceCode = !!match && match[1].toUpperCase() === "INV";
+  let bookingId = match && !isInvoiceCode ? match[2] : null;
+  const invoiceCodeId = match && isInvoiceCode ? match[2] : null;
 
-  if (!bookingId) {
+  if (!bookingId && !invoiceCodeId) {
     console.warn("⚠️ [PayOS Webhook] Không tìm thấy bookingId trong:", rawDescription);
     return { errCode: 2, errMessage: "No bookingId found in description" };
   }
 
-  console.log("👉 [PayOS Webhook] Nhận diện bookingId:", bookingId);
+  console.log("👉 [PayOS Webhook] Nhận diện:", bookingId ? `booking ${bookingId}` : `hoá đơn ${invoiceCodeId}`);
 
   const amount = verifiedData.amount || webhookBody.amount || (webhookBody.data && webhookBody.data.amount) || 0;
   const transactionDateTime = verifiedData.transactionDateTime || new Date().toISOString();
 
-  const res = await updateBookingPaymentStatus(bookingId, amount, transactionDateTime, io, gatewayRefOf(verifiedData));
+  const res = await updateBookingPaymentStatus(bookingId, amount, transactionDateTime, io, gatewayRefOf(verifiedData), { invoiceId: invoiceCodeId });
 
   if (res.status === "ok" || res.status === "duplicate") {
     console.log("✅ [PayOS Webhook] Thanh toán TRANSFER_QR cho booking:", bookingId, `(${res.status})`);
@@ -1099,7 +1033,7 @@ let handlePayOSWebhook = async (webhookBody, io) => {
   }
   console.warn("⚠️ [PayOS Webhook] Không xử lý được booking:", bookingId, res.status);
   if (res.status === "not_found") return { errCode: 3, errMessage: "Booking not found" };
-  return { errCode: 5, errMessage: REASON_MESSAGES[res.status](bookingId) };
+  return { errCode: 5, errMessage: REASON_MESSAGES[res.status](bookingId || `INV${invoiceCodeId}`) };
 };
 
 module.exports = {

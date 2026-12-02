@@ -121,6 +121,7 @@ const cleanup = async (ctx) => {
     const ids = tickets.map((t) => t.id);
     await db.QueueEvent.destroy({ where: { ticketId: ids } });
     await db.AiPrediction.destroy({ where: { ticketId: ids } });
+    await require("../src/utils/devPurge").dropInvoicesOfVisits(db, { id: ids });
     await db.Visit.destroy({ where: { id: ids } });
   }
   if (uids.length) {

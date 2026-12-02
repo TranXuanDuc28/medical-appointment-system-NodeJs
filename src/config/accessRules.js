@@ -82,6 +82,8 @@ module.exports = {
     ["GET", "/api/queue/triage", [P.QUEUE_EMERGENCY]],
     ["GET", "/api/queue/patients/search", [P.QUEUE_WALKIN_CREATE]],
     ["GET", "/api/queue/billing/walk-in", [P.PAYMENT_READ]],
+    ["GET", "/api/billing/invoices", [P.PAYMENT_READ]],
+    ["POST", "/api/billing/invoices/:id/pay", [P.PAYMENT_CONFIRM]],
     ["GET", "/api/queue/stats", [P.ANALYTICS_READ, P.QUEUE_REBALANCE]],
     ["POST", "/api/queue/doctor/call-next", [P.QUEUE_CALL]],
     ["GET", "/api/queue/doctor/board", [P.QUEUE_CALL]],

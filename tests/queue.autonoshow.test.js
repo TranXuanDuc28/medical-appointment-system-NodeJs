@@ -34,6 +34,7 @@ const setup = async () => {
   const cleanup = async () => {
     const t = await db.Visit.findAll({ where: { roomId: room.id }, attributes: ["id"], raw: true });
     if (t.length) await db.QueueEvent.destroy({ where: { ticketId: t.map((x) => x.id) } });
+    await require("../src/utils/devPurge").dropInvoicesOfVisits(db, { roomId: room.id });
     await db.Visit.destroy({ where: { roomId: room.id } });
     await require("../src/utils/devPurge").dropOrphanPatients(db);
     await db.Room.destroy({ where: { id: room.id } });

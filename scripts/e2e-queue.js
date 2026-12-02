@@ -197,6 +197,7 @@ const waitFor = async (events, name, pred = () => true, ms = 4000) => {
     const uids = cleanup.users;
     const tickets = cleanup.rooms.length ? await db.Visit.findAll({ where: { roomId: cleanup.rooms }, attributes: ["id"], raw: true }) : [];
     if (tickets.length) await db.QueueEvent.destroy({ where: { ticketId: tickets.map((t) => t.id) } });
+    if (cleanup.rooms.length) await require("../src/utils/devPurge").dropInvoicesOfVisits(db, { roomId: cleanup.rooms });
     if (cleanup.rooms.length) await db.Visit.destroy({ where: { roomId: cleanup.rooms } });
     if (uids.length) await db.Appointment.destroy({ where: { bookedByUserId: uids } });
     if (cleanup.schedules.length) await db.Schedule.destroy({ where: { id: cleanup.schedules } });

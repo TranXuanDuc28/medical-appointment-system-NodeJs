@@ -52,6 +52,7 @@ const assert = require("node:assert/strict");
       await new Promise((r) => setTimeout(r, 500)); // chờ ghi ai_predictions bất đồng bộ
       await db.QueueEvent.destroy({ where: { ticketId: ids } });
       await db.AiPrediction.destroy({ where: { ticketId: ids } });
+      await require("../src/utils/devPurge").dropInvoicesOfVisits(db, { id: ids });
       await db.Visit.destroy({ where: { id: ids } });
     }
     if (created.rooms.length) await db.Room.destroy({ where: { id: created.rooms } });

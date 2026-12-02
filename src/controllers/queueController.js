@@ -61,6 +61,13 @@ const doctorBoard = handle(async (req) =>
   queue.getDoctorBoard({ doctorId: req.query.doctorId ? Number(req.query.doctorId) : req.user.id, date: req.query.date, actor: actorOf(req) }));
 const triageList = handle(async (req) => queue.getTriageList({ actor: actorOf(req) }));
 const walkInBills = handle(async (req) => billing.listWalkInBills({ date: req.query.date, actor: actorOf(req) }));
+const invoices = handle(async (req) => billing.listInvoices({ date: req.query.date, status: req.query.status, source: req.query.source, actor: actorOf(req) }));
+const payInvoice = handle(async (req) => {
+  const b = req.body || {};
+  const r = await billing.payInvoiceByCashier({ invoiceId: idOf(req), amount: b.amount, method: b.method || "CASH", actor: actorOf(req) });
+  audit.log({ req, action: "INVOICE_PAY", resource: "invoice", resourceId: r.invoiceId, meta: { amount: r.amount, method: r.paymentMethod } });
+  return r;
+});
 const billWalkIn = handle(async (req) => {
   const b = req.body || {};
   const r = await billing.billWalkIn({ ticketId: idOf(req), amount: b.amount, method: b.method || "CASH", actor: actorOf(req) });
@@ -77,5 +84,5 @@ const assignRoom = handle(async (req) => queue.assignRoom(req.body || {}, actorO
 
 module.exports = {
   checkIn, walkIn, searchPatients, suggestWalkIn, heatmap, stats, callNext, call, start, finish, noShow, transfer, postpone, cancel, emergency,
-  doctorBoard, triageList, walkInBills, billWalkIn, myTickets, roomDisplay, listRooms, createRoom, updateRoom, assignRoom,
+  doctorBoard, triageList, walkInBills, invoices, payInvoice, billWalkIn, myTickets, roomDisplay, listRooms, createRoom, updateRoom, assignRoom,
 };
