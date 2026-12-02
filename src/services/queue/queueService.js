@@ -822,6 +822,7 @@ const publicTicket = (t, eta) => {
     doctor: t.doctor ? { id: Number(t.doctor.id), name: `${t.doctor.firstName} ${t.doctor.lastName}`.trim() } : { id: Number(t.doctorId) },
     patientName, patientId: t.profile && t.profile.id ? Number(t.profile.id) : null,
     phoneNumber: (t.profile && t.profile.phoneNumber) || null,
+    dateOfBirth: (t.profile && t.profile.dateOfBirth) || null,
     gender: t.profile && t.profile.gender ? t.profile.gender : null,
     note: t.triageNote || null,
     booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code, status: t.booking.status } : null,
