@@ -25,9 +25,26 @@ const checkIn = handle(async (req) => {
   const b = req.body || {};
   return queue.checkIn({ bookingId: b.bookingId ? Number(b.bookingId) : null, code: b.code, actor: actorOf(req) });
 });
+const todayBookings = handle(async (req) =>
+  queue.getTodayBookings({ q: req.query.q, status: req.query.status, actor: actorOf(req) })
+);
+const todayTickets = handle(async (req) =>
+  queue.getTodayTickets({ source: req.query.source, q: req.query.q, actor: actorOf(req) })
+);
 const walkIn = handle(async (req) => {
   const b = req.body || {};
-  const ticket = await queue.createWalkIn({ doctorId: b.doctorId ? Number(b.doctorId) : null, specialtyId: b.specialtyId ? Number(b.specialtyId) : null, name: b.fullName || b.name, phone: b.phone, dateOfBirth: b.dateOfBirth, patientId: b.patientId ? Number(b.patientId) : null, priority: b.priority, actor: actorOf(req) });
+  const ticket = await queue.createWalkIn({
+    doctorId: b.doctorId ? Number(b.doctorId) : null,
+    specialtyId: b.specialtyId ? Number(b.specialtyId) : null,
+    name: b.fullName || b.name,
+    phone: b.phone,
+    dateOfBirth: b.dateOfBirth,
+    gender: b.gender,
+    reason: b.reason || b.symptoms,
+    patientId: b.patientId ? Number(b.patientId) : null,
+    priority: b.priority,
+    actor: actorOf(req),
+  });
   audit.log({ req, action: "QUEUE_WALK_IN", resource: "queue-ticket", resourceId: ticket.id });
   return ticket;
 });
@@ -83,6 +100,6 @@ const updateRoom = handle(async (req) => queue.updateRoom(idOf(req), req.body ||
 const assignRoom = handle(async (req) => queue.assignRoom(req.body || {}, actorOf(req)));
 
 module.exports = {
-  checkIn, walkIn, searchPatients, suggestWalkIn, heatmap, stats, callNext, call, start, finish, noShow, transfer, postpone, cancel, emergency,
+  checkIn, todayBookings, todayTickets, walkIn, searchPatients, suggestWalkIn, heatmap, stats, callNext, call, start, finish, noShow, transfer, postpone, cancel, emergency,
   doctorBoard, triageList, walkInBills, invoices, payInvoice, billWalkIn, myTickets, roomDisplay, listRooms, createRoom, updateRoom, assignRoom,
 };

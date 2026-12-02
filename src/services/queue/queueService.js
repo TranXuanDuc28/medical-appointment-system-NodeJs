@@ -78,24 +78,34 @@ const parseDob = (v) => {
   return `${m[1]}-${m[2]}-${m[3]}`;
 };
 
+const VALID_GENDERS = new Set(["M", "F", "O"]);
+const normalizeGender = (g) => {
+  const v = String(g || "").trim().toUpperCase();
+  return VALID_GENDERS.has(v) ? v : null;
+};
+
 /**
  * Bệnh nhân vãng lai: dùng lại người đã có nếu trùng (họ tên không phân biệt hoa/thường + số điện thoại);
- * không có SĐT thì không thể xác định trùng nên luôn tạo mới. Có ngày sinh mới thì bổ sung vào hồ sơ cũ còn thiếu.
+ * không có SĐT thì không thể xác định trùng nên luôn tạo mới. Có ngày sinh/giới tính mới thì bổ sung vào hồ sơ cũ còn thiếu.
  */
-const findOrCreatePatient = async ({ name, phone, dob }, t) => {
+const findOrCreatePatient = async ({ name, phone, dob, gender }, t) => {
   const fullName = String(name).trim();
   const phoneNumber = phone ? String(phone).trim() : null;
+  const genderCode = normalizeGender(gender);
   if (phoneNumber) {
     const existing = await db.Patient.findOne({
       where: { phoneNumber, [Op.and]: [db.sequelize.where(db.sequelize.fn("LOWER", db.sequelize.col("full_name")), fullName.toLowerCase())] },
       order: [["id", "ASC"]], raw: false, transaction: t,
     });
     if (existing) {
-      if (dob && !existing.dateOfBirth) await existing.update({ dateOfBirth: dob }, { transaction: t });
+      const patch = {};
+      if (dob && !existing.dateOfBirth) patch.dateOfBirth = dob;
+      if (genderCode && !existing.gender) patch.gender = genderCode;
+      if (Object.keys(patch).length) await existing.update(patch, { transaction: t });
       return existing;
     }
   }
-  return db.Patient.create({ fullName, phoneNumber, dateOfBirth: dob || null }, { transaction: t });
+  return db.Patient.create({ fullName, phoneNumber, dateOfBirth: dob || null, gender: genderCode }, { transaction: t });
 };
 
 /** Tìm bệnh nhân đã có theo tên hoặc số điện thoại (lễ tân chọn lại khi bệnh nhân tái khám). Tối đa 10 kết quả. */
@@ -106,7 +116,7 @@ const searchPatients = async ({ q, actor }) => {
   const like = `%${term.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
   const rows = await db.Patient.findAll({
     where: { [Op.or]: [{ fullName: { [Op.like]: like } }, { phoneNumber: { [Op.like]: like } }] },
-    attributes: ["id", "fullName", "dateOfBirth", "phoneNumber"], order: [["fullName", "ASC"], ["id", "ASC"]], limit: 10, raw: true,
+    attributes: ["id", "fullName", "dateOfBirth", "phoneNumber", "gender"], order: [["fullName", "ASC"], ["id", "ASC"]], limit: 10, raw: true,
   });
   const ids = rows.map((r) => Number(r.id));
   const visits = ids.length
@@ -117,7 +127,7 @@ const searchPatients = async ({ q, actor }) => {
     : [];
   const by = new Map(visits.map((v) => [Number(v.patientProfileId), v]));
   return rows.map((r) => ({
-    id: Number(r.id), fullName: r.fullName, dateOfBirth: r.dateOfBirth, phoneNumber: r.phoneNumber,
+    id: Number(r.id), fullName: r.fullName, dateOfBirth: r.dateOfBirth, phoneNumber: r.phoneNumber, gender: r.gender || null,
     visitCount: by.get(Number(r.id)) ? Number(by.get(Number(r.id)).n) : 0, lastVisit: by.get(Number(r.id)) ? by.get(Number(r.id)).last : null,
   }));
 };
@@ -459,7 +469,7 @@ const suggestWalkInDoctors = async ({ specialtyId, priority = "NORMAL", actor })
  *  - Không có doctorId: cần specialtyId -> tự chọn bác sĩ đang trực có thời gian chờ ngắn nhất (cân bằng tải).
  *    Lý do chọn được ghi vào queue_events.payload (assignedBy/considered) để truy vết.
  */
-const createWalkIn = async ({ doctorId, specialtyId, name, phone, dateOfBirth, patientId, priority = "NORMAL", actor }) => {
+const createWalkIn = async ({ doctorId, specialtyId, name, phone, dateOfBirth, gender, reason, patientId, priority = "NORMAL", actor }) => {
   let balance = null;
   if (!doctorId) {
     if (!has(actor, P.WALKIN)) throw forbid();
@@ -496,14 +506,22 @@ const createWalkIn = async ({ doctorId, specialtyId, name, phone, dateOfBirth, p
     const doctor = await db.DoctorProfile.findOne({ where: { doctorId }, attributes: ["doctorId"], raw: true, transaction: t });
     if (!doctor) throw new QueueError("BAD_REQUEST", "Không tìm thấy bác sĩ", 400);
 
-    if (!person) person = await findOrCreatePatient({ name, phone, dob }, t);
+    if (!person) person = await findOrCreatePatient({ name, phone, dob, gender }, t);
+
+    const noteText = reason ? String(reason).trim().slice(0, 300) : null;
+    const triageNote = priority === "EMERGENCY"
+      ? (noteText ? `Khẩn cấp: ${noteText}` : "Đăng ký ở mức khẩn cấp")
+      : noteText;
 
     const now = new Date();
     const ticketDate = todayDate();
     const room = await resolveRoom({ doctorId, workDate: ticketDate }, t);
     const sortAt = computeSortAt({ source: "WALK_IN", checkInAt: now, priority });
     const ticket = await createTicket(
-      { roomId: room.id, doctorId, ticketDate, shift: currentShift(now), source: "WALK_IN", priority, priorityReasonCode, ...(priority === "EMERGENCY" ? { triagedBy: actor.id, triageNote: "Đăng ký ở mức khẩn cấp" } : {}), checkInAt: now, sortAt, patientProfileId: person.id,
+      { roomId: room.id, doctorId, ticketDate, shift: currentShift(now), source: "WALK_IN", priority, priorityReasonCode,
+        ...(priority === "EMERGENCY" ? { triagedBy: actor.id } : {}),
+        ...(triageNote ? { triageNote } : {}),
+        checkInAt: now, sortAt, patientProfileId: person.id,
         eventExtra: balance },
       actor, EVENT.WALK_IN, t
     );
@@ -773,7 +791,7 @@ const cancel = ({ ticketId, actor }) =>
 const TICKET_INCLUDE = [
   { model: db.Room, as: "room", attributes: ["id", "code", "name", "floor"] },
   { model: db.User, as: "doctor", attributes: ["id", "firstName", "lastName"] },
-  { model: db.Patient, as: "profile", attributes: ["id", "fullName", "dateOfBirth", "phoneNumber"], required: false },
+  { model: db.Patient, as: "profile", attributes: ["id", "fullName", "dateOfBirth", "phoneNumber", "gender"], required: false },
   {
     model: db.Appointment, as: "booking", attributes: ["id", "code", "bookedByUserId", "timeType", "status"], required: false,
     include: [{ model: db.User, as: "patientData", attributes: ["firstName", "lastName"] }],
@@ -803,6 +821,9 @@ const publicTicket = (t, eta) => {
     room: t.room ? { id: Number(t.room.id), code: t.room.code, name: t.room.name, floor: t.room.floor } : { id: Number(t.roomId) },
     doctor: t.doctor ? { id: Number(t.doctor.id), name: `${t.doctor.firstName} ${t.doctor.lastName}`.trim() } : { id: Number(t.doctorId) },
     patientName, patientId: t.profile && t.profile.id ? Number(t.profile.id) : null,
+    phoneNumber: (t.profile && t.profile.phoneNumber) || null,
+    gender: t.profile && t.profile.gender ? t.profile.gender : null,
+    note: t.triageNote || null,
     booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code, status: t.booking.status } : null,
     checkInAt: t.checkInAt, calledAt: t.calledAt, startedAt: t.startedAt, finishedAt: t.finishedAt,
     callCount: t.callCount, postponedCount: t.postponedCount,
@@ -906,6 +927,109 @@ const getTriageList = async ({ actor }) => {
   return { ticketDate, rooms, total: rows.length, generatedAt: new Date() };
 };
 
+/** Danh sách lịch hẹn hôm nay cho quầy lễ tân tra cứu theo tên/SĐT/mã vé và check-in 1 chạm. */
+const getTodayBookings = async ({ q, status, actor }) => {
+  if (!has(actor, P.CHECKIN) && !has(actor, "booking:read:any")) throw forbid();
+  const today = todayDate();
+  const statusFilter = status && ["CONFIRMED", "HELD", "FULFILLED", "CANCELLED", "NO_SHOW"].includes(status)
+    ? [status]
+    : ["CONFIRMED", "HELD", "FULFILLED", "CANCELLED", "NO_SHOW"];
+
+  const rows = await db.Appointment.findAll({
+    where: { workDate: today, status: { [Op.in]: statusFilter } },
+    include: [
+      { model: db.Patient, as: "patient", attributes: ["id", "fullName", "phoneNumber", "dateOfBirth", "gender"], required: false },
+      { model: db.User, as: "patientData", attributes: ["id", "firstName", "lastName", "phoneNumber"], required: false },
+      { model: db.User, as: "doctorData", attributes: ["id", "firstName", "lastName"], required: false },
+      { model: db.AllCode, as: "timeTypeDataPatient", attributes: ["valueVi", "valueEn"], required: false },
+    ],
+    order: [["id", "ASC"]],
+    raw: false,
+  });
+
+  const plain = rows.map((r) => r.get({ plain: true }));
+  const bookingIds = plain.map((b) => Number(b.id));
+  const [visits, slots] = await Promise.all([
+    bookingIds.length
+      ? db.Visit.findAll({
+          where: { bookingId: { [Op.in]: bookingIds } },
+          include: [{ model: db.Room, as: "room", attributes: ["id", "code", "name", "floor"] }],
+          raw: false,
+        }).then((v) => v.map((r) => r.get({ plain: true })))
+      : [],
+    db.TimeSlot.findAll({ attributes: ["code", "startTime"], raw: true }),
+  ]);
+
+  const visitByBooking = new Map(visits.map((v) => [Number(v.bookingId), v]));
+  const startByCode = new Map(slots.map((s) => [s.code, String(s.startTime || "99:99").slice(0, 5)]));
+
+  const term = String(q || "").trim().toLowerCase();
+  const out = plain
+    .map((b) => {
+      const patientName = (b.patient && b.patient.fullName)
+        || (b.patientData ? `${b.patientData.firstName || ""} ${b.patientData.lastName || ""}`.trim() : "Bệnh nhân");
+      const phoneNumber = (b.patient && b.patient.phoneNumber) || (b.patientData && b.patientData.phoneNumber) || "";
+      const doctorName = b.doctorData ? `${b.doctorData.firstName || ""} ${b.doctorData.lastName || ""}`.trim() : "";
+      const v = visitByBooking.get(Number(b.id));
+      return {
+        id: Number(b.id),
+        code: b.code || null,
+        status: b.status,
+        timeType: b.timeType,
+        timeLabel: (b.timeTypeDataPatient && b.timeTypeDataPatient.valueVi) || b.timeType,
+        slotStart: startByCode.get(b.timeType) || "99:99",
+        patientName,
+        phoneNumber,
+        dateOfBirth: (b.patient && b.patient.dateOfBirth) || null,
+        doctorName,
+        symptoms: b.symptoms || null,
+        ticket: v ? {
+          id: Number(v.id),
+          displayNo: v.displayNo,
+          status: v.status,
+          roomName: v.room ? v.room.name : null,
+          callCount: v.callCount,
+          postponedCount: v.postponedCount,
+        } : null,
+      };
+    })
+    .filter((item) => {
+      if (!term) return true;
+      return (
+        item.patientName.toLowerCase().includes(term) ||
+        item.phoneNumber.toLowerCase().includes(term) ||
+        String(item.code || "").toLowerCase().includes(term) ||
+        item.doctorName.toLowerCase().includes(term)
+      );
+    })
+    .sort((a, b) => a.slotStart.localeCompare(b.slotStart) || a.id - b.id);
+
+  return { date: today, bookings: out };
+};
+
+/** Danh sách vé đã cấp hôm nay cho quầy lễ tân (lọc tuỳ chọn theo source WALK_IN/APPOINTMENT và từ khoá). */
+const getTodayTickets = async ({ source, q, actor }) => {
+  if (!has(actor, P.CHECKIN) && !has(actor, P.WALKIN)) throw forbid();
+  const today = todayDate();
+  const where = { ticketDate: today };
+  if (source && ["WALK_IN", "APPOINTMENT"].includes(source)) where.source = source;
+  const rows = await loadPlain(where, { order: [["id", "DESC"]] });
+  const term = String(q || "").trim().toLowerCase();
+  const tickets = rows
+    .map((t) => publicTicket(t))
+    .filter((t) => {
+      if (!term) return true;
+      return (
+        String(t.displayNo || "").toLowerCase().includes(term) ||
+        String(t.patientName || "").toLowerCase().includes(term) ||
+        String(t.phoneNumber || "").toLowerCase().includes(term) ||
+        String((t.doctor && t.doctor.name) || "").toLowerCase().includes(term) ||
+        String((t.room && t.room.name) || "").toLowerCase().includes(term)
+      );
+    });
+  return { date: today, tickets };
+};
+
 /** Vé hôm nay của bệnh nhân (kèm vị trí và ETA). */
 const getMyTickets = async ({ userId }) => {
   const ticketDate = todayDate();
@@ -998,7 +1122,7 @@ const assignRoom = async ({ doctorId, date, roomId }, actor) => {
 };
 
 module.exports = {
-  checkIn, createWalkIn, searchPatients, suggestWalkInDoctors, callTicket, callNext, startTicket, finishTicket, markNoShow, autoNoShow, transferTicket, postpone, emergency, cancel,
+  checkIn, getTodayBookings, getTodayTickets, createWalkIn, searchPatients, suggestWalkInDoctors, callTicket, callNext, startTicket, finishTicket, markNoShow, autoNoShow, transferTicket, postpone, emergency, cancel,
   getTicket, getDoctorBoard, getTriageList, getMyTickets, getRoomDisplay, getRoomSnapshot, getActiveTicketsForPush,
   listRooms, createRoom, updateRoom, assignRoom,
   // dùng cho test

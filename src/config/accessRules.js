@@ -78,6 +78,8 @@ module.exports = {
 
     // ---- Hàng đợi (quyền chi tiết + kiểm tra chủ vé/bác sĩ nằm trong queueService) ----
     ["POST", "/api/queue/check-in", AUTH], // nhân viên có queue:checkin hoặc chính bệnh nhân đặt lịch
+    ["GET", "/api/queue/today-bookings", [P.QUEUE_CHECKIN, P.BOOKING_READ_ANY]],
+    ["GET", "/api/queue/today-tickets", [P.QUEUE_CHECKIN, P.QUEUE_WALKIN_CREATE]],
     ["POST", "/api/queue/walk-in", [P.QUEUE_WALKIN_CREATE]],
     ["GET", "/api/queue/walk-in/suggest", [P.QUEUE_WALKIN_CREATE, P.QUEUE_REBALANCE]],
     ["GET", "/api/queue/heatmap", [P.QUEUE_REBALANCE, P.ANALYTICS_READ]],
@@ -100,7 +102,7 @@ module.exports = {
     ["POST", "/api/queue/tickets/:id/cancel", AUTH], // chủ vé hoặc queue:checkin
     ["GET", "/api/queue/my-tickets", AUTH],
     ["GET", "/api/queue/rooms/:roomId/display", [P.QUEUE_DISPLAY_READ, P.QUEUE_CALL, P.QUEUE_CHECKIN, P.QUEUE_REBALANCE]],
-    ["GET", "/api/queue/rooms", [P.QUEUE_CHECKIN, P.QUEUE_CALL, P.QUEUE_REBALANCE, P.ROOM_MANAGE]],
+    ["GET", "/api/queue/rooms", [P.QUEUE_DISPLAY_READ, P.QUEUE_CHECKIN, P.QUEUE_CALL, P.QUEUE_REBALANCE, P.ROOM_MANAGE]],
     ["POST", "/api/queue/rooms", [P.ROOM_MANAGE]],
     ["PUT", "/api/queue/rooms/:id", [P.ROOM_MANAGE]],
     ["PUT", "/api/queue/assign-room", [P.ROOM_MANAGE]],
