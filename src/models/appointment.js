@@ -1,5 +1,5 @@
 "use strict";
-const { legacyCodeOf, legacyUpdate, LEGACY_LABELS } = require("../utils/appointmentStatus");
+const { legacyCodeOf, legacyStatus, LEGACY_LABELS } = require("../utils/appointmentStatus");
 
 module.exports = (sequelize, DataTypes) => {
   const Appointment = sequelize.define(
@@ -12,16 +12,15 @@ module.exports = (sequelize, DataTypes) => {
       bookedByUserId: { type: DataTypes.BIGINT.UNSIGNED, field: "booked_by_user_id" }, // tài khoản đặt lịch
       patientId: { type: DataTypes.BIGINT.UNSIGNED, field: "patient_id" }, // người được khám (bảng patients)
       status: DataTypes.ENUM("HELD", "CONFIRMED", "FULFILLED", "CANCELLED", "EXPIRED", "NO_SHOW"),
-      billingStage: { type: DataTypes.ENUM("NONE", "EXAMINED", "UNPAID", "PAID"), field: "billing_stage" }, // cột tạm của luồng thu tiền cũ, bỏ ở pha 5
-      // Tương thích với code/giao diện cũ (bỏ cùng lớp legacy* ở pha 5–6): mã S1–S6 suy ra từ (status, billingStage)
+      // Tương thích với code/giao diện cũ (bỏ cùng lớp legacy* ở pha 6): mã S suy ra từ status (FULFILLED = S3)
       statusId: {
         type: DataTypes.VIRTUAL,
-        get() { return legacyCodeOf({ status: this.getDataValue("status"), billingStage: this.getDataValue("billingStage") }); },
-        set(code) { const m = legacyUpdate(code); this.setDataValue("status", m.status); this.setDataValue("billingStage", m.billingStage); },
+        get() { return legacyCodeOf({ status: this.getDataValue("status") }); },
+        set(code) { this.setDataValue("status", legacyStatus(code)); },
       },
       statusDataPatient: {
         type: DataTypes.VIRTUAL,
-        get() { return LEGACY_LABELS[legacyCodeOf({ status: this.getDataValue("status"), billingStage: this.getDataValue("billingStage") })] || null; },
+        get() { return LEGACY_LABELS[legacyCodeOf({ status: this.getDataValue("status") })] || null; },
       },
       source: DataTypes.ENUM("ONLINE", "WALK_IN"),
       symptoms: DataTypes.TEXT,
@@ -40,7 +39,6 @@ module.exports = (sequelize, DataTypes) => {
     Appointment.belongsTo(models.Patient, { foreignKey: "patientId", as: "patient" });
     Appointment.belongsTo(models.AllCode, { foreignKey: "timeType", as: "timeTypeDataPatient", ...ref });
     Appointment.belongsTo(models.DoctorProfile, { foreignKey: "doctorId", targetKey: "doctorId", as: "doctorInforData", constraints: false });
-    Appointment.hasOne(models.Payment, { foreignKey: "bookingId", as: "bookingData" });
     Appointment.hasOne(models.MedicalRecord, { foreignKey: "bookingId", as: "medicalRecord" });
   };
   return Appointment;

@@ -1,22 +1,22 @@
 "use strict";
-/** Hoá đơn/thanh toán (cũ: cashiers). 1 hoá đơn / booking, hoặc 1 hoá đơn / vé vãng lai. */
+/** Giao dịch thanh toán của một hoá đơn (v3 pha 5a). gateway_ref UNIQUE chống xử lý trùng webhook PayOS/Casso. */
 module.exports = (sequelize, DataTypes) => {
   const Payment = sequelize.define(
     "Payment",
     {
-      bookingId: DataTypes.BIGINT.UNSIGNED,
-      queueTicketId: DataTypes.BIGINT.UNSIGNED, // hoá đơn của vé vãng lai (không có booking)
-      cashier: { type: DataTypes.STRING, field: "cashier_name" },
+      invoiceId: { type: DataTypes.BIGINT.UNSIGNED, field: "invoice_id" },
+      method: DataTypes.STRING(20),
       amount: DataTypes.DECIMAL(12, 0),
-      paymentMethod: DataTypes.STRING(20),
-      paidAt: DataTypes.DATE,
-      gatewayRef: DataTypes.STRING(64),
-      description: DataTypes.TEXT,
+      paidAt: { type: DataTypes.DATE, field: "paid_at" },
+      cashierName: { type: DataTypes.STRING, field: "cashier_name" },
+      cashierId: { type: DataTypes.BIGINT.UNSIGNED, field: "cashier_id" },
+      gatewayRef: { type: DataTypes.STRING(64), field: "gateway_ref" },
+      note: DataTypes.STRING(500),
     },
-    { tableName: "payments" }
+    { tableName: "payments", updatedAt: false }
   );
   Payment.associate = (models) => {
-    Payment.belongsTo(models.Appointment, { foreignKey: "bookingId", as: "booking" });
+    Payment.belongsTo(models.Invoice, { foreignKey: "invoiceId", as: "invoice" });
   };
   return Payment;
 };

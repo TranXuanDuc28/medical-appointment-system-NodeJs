@@ -289,6 +289,7 @@ const waitUntil = async (fn, ms = 8000) => {
         const ids = tk.map((t) => t.id);
         for (const m of ["AiPrediction"]) if (db[m]) await db[m].destroy({ where: { ticketId: ids } }).catch(() => {});
       }
+      if (cleanup.rooms.length) await require("../src/utils/devPurge").dropInvoicesOfVisits(db, { roomId: cleanup.rooms });
       if (cleanup.rooms.length) await db.Visit.destroy({ where: { roomId: cleanup.rooms } });
       const guests = await db.User.findAll({ where: { email: { [db.Sequelize.Op.like]: "load-%" } }, attributes: ["id"], raw: true, paranoid: false });
       const uids = [...new Set([...cleanup.users, ...guests.map((g) => g.id)])];

@@ -213,3 +213,23 @@ Hai bước, mỗi bước xanh toàn bộ rồi mới sang bước sau (commit 
 - Trong lúc làm phát hiện và sửa **lỗi ở chính migration**: MySQL không cho `NOT NULL` khi khoá ngoại còn `ON DELETE SET NULL`, và không cho `CHECK` dùng cột có khoá ngoại `ON UPDATE CASCADE`; `down` của 4b ban đầu quên dựng lại khoá ngoại bảng con. Mỗi lần sửa đều khôi phục dump sạch rồi chạy lại cả chu trình.
 - CSDL demo thật: sao lưu trước mỗi bước, mọi chỉ số khớp ngay sau di chuyển.
 - `RUN_DB_TESTS=1 npm test`: 126/126 sau 4a và sau 4b (+5 test mới: lịch sử gọi số, bộ đếm, lý do ưu tiên, check-in lịch hẹn cũ, ràng buộc CSDL của `visits`). E2E API 120 đạt, trình duyệt 70 đạt, 0 lỗi, 0 mục bỏ qua.
+
+### Pha 5a — hoá đơn và thanh toán gắn với lượt khám (XONG 02/12)
+Migration `20261210000000-invoices` (hoàn tác được). Pha 5b (đơn thuốc có cấu trúc, `encounters`) làm sau.
+
+**Thay đổi mô hình:** `invoices` (mỗi lượt khám tối đa một hoá đơn, UNPAID/PAID/VOID, tổng = tổng các dòng), `invoice_items` (EXAM/MEDICINE/TEST/OTHER, `line_total` là cột sinh), `payments` mới = **giao dịch** (phương thức, số tiền, thời điểm, thu ngân, `gateway_ref` UNIQUE chống xử lý trùng webhook). Bảng `payments` cũ đổi tên `legacy_payments` (lưu trữ, bỏ ở pha 6). Bỏ `appointments.billing_stage`: trạng thái thu tiền chỉ còn ở hoá đơn. Dữ liệu cũ được đổ sang: hoá đơn có đơn thuốc → dòng thuốc theo JSON đơn, tiền khám = tổng − tiền thuốc (tổng giữ nguyên từng đồng); lịch hẹn đã thanh toán nhưng chưa có lượt khám → tạo lượt khám lịch sử COMPLETED.
+
+**Thay đổi hành vi (lệch so với bản thiết kế gốc, có chủ đích):**
+- Hoàn thành lượt khám **tự lập hoá đơn** UNPAID (tiền khám theo giá bác sĩ) và đặt lịch hẹn FULFILLED trong cùng giao dịch. (Bản gốc ghi FULFILLED ở check-in; để lịch hẹn chỉ "xong" khi thật sự khám xong nên đặt ở lúc hoàn thành.)
+- Thu ngân thu **theo hoá đơn** cho cả lượt khám đặt lịch lẫn vãng lai (API mới `GET /api/billing/invoices`, `POST /api/billing/invoices/:id/pay`; API vãng lai cũ giữ nguyên hợp đồng). Số tiền người dùng/cổng gửi không được tin: tại quầy luôn thu đúng tổng hoá đơn; cổng phải trả ≥ tổng.
+- PayOS: nội dung chuyển khoản mới `INV<mã hoá đơn>` (link cũ `BOOKING<id>` vẫn được webhook nhận).
+- Bước "gửi hoá đơn sang thu ngân" của luồng bác sĩ cũ không còn việc để làm (hoá đơn có từ lúc hoàn thành); endpoint còn lại chỉ để giao diện cũ không lỗi. `sendRemedyService` nay yêu cầu lượt khám đang khám/đã xong.
+- Lớp API tương thích giữ hình dạng cũ: `statusId` S2/S3, S5/S6 suy ra từ hoá đơn, `bookingData` với `totalPrice` dạng chuỗi và trường sai chính tả `totalPrire`.
+
+**Diễn tập & kiểm chứng**
+- Dữ liệu mẫu: lên/xuống/lên và ca lượt khám lịch sử đều khớp; lỗi đã gặp và sửa: tên `CHECK` là **toàn cục** trong MySQL (`chk_payments_amount` trùng bảng `legacy_payments`) → đặt `chk_payment_tx_amount`.
+- CSDL demo thật: sao lưu trước, **29/29 chỉ số khớp** sau di chuyển (gồm `invoiced_amount`, `paid_amount`, `appointments_by_payment_state`, các bất biến tiền).
+- Test: `RUN_DB_TESTS=1 npm test` 129/129 (viết lại `legacy.flow`, `payment.security`, phần thu tiền của `queue.engine`; thêm test tự lập hoá đơn, webhook theo `INV`). E2E API 120 đạt, trình duyệt 70 đạt, 0 lỗi (2 dòng log console 404/400 của trang lễ tân/bệnh nhân, không làm hỏng kiểm tra nào).
+- **Đính chính:** ở nhật ký pha 4 ghi "4b: 26/26 khớp". Khi làm pha 5a phát hiện `verify-data.js` từng **bỏ qua âm thầm** các chỉ số không tính được ở schema hiện tại (kiểm chứng rỗng). Đã sửa (thiếu chỉ số = lỗi) và chạy lại pha 4b trên dữ liệu mẫu: 29/29 khớp thật. Kết luận pha 4 không đổi nhưng con số 26/26 lúc đó chưa được kiểm chứng đúng nghĩa.
+- Bài học: hoá đơn tham chiếu lượt khám kiểu RESTRICT nên mọi bước dọn dữ liệu (test, `demo-reset`) phải xoá giao dịch → dòng → hoá đơn trước lượt khám (`devPurge.dropInvoicesOfVisits`). Lưu ý đã chạy nhầm lệnh migrate vào CSDL diễn tập `webhealthcare_v2` (cổng 3306, mặc định của `.env`) thay vì demo `clinic_queue` (cổng 3307): vô hại vì đó là CSDL dùng để diễn tập; sau đó chạy lại đúng CSDL demo.
+- `scripts/legacy-fixture.js` (sinh dữ liệu mẫu v2) và `scripts/smoke-doctor.js` (chạy tay) vẫn dùng mô hình cũ, không cập nhật (đã hỏng từ trước pha này).

@@ -11,4 +11,15 @@ const dropOrphanPatients = (db) =>
       LEFT JOIN medical_records m ON m.patient_profile_id = p.id
      WHERE a.id IS NULL AND t.id IS NULL AND b.id IS NULL AND m.id IS NULL`);
 
-module.exports = { dropOrphanPatients };
+/** Xoá giao dịch + dòng + hoá đơn của các lượt khám khớp \`where\` (hoá đơn tham chiếu lượt khám kiểu RESTRICT nên phải xoá trước khi xoá lượt khám). */
+const dropInvoicesOfVisits = async (db, where) => {
+  const visits = await db.Visit.findAll({ where, attributes: ["id"], raw: true });
+  if (!visits.length) return;
+  const invs = (await db.Invoice.findAll({ where: { visitId: visits.map((v) => v.id) }, attributes: ["id"], raw: true })).map((i) => i.id);
+  if (!invs.length) return;
+  await db.Payment.destroy({ where: { invoiceId: invs } });
+  await db.InvoiceItem.destroy({ where: { invoiceId: invs } });
+  await db.Invoice.destroy({ where: { id: invs } });
+};
+
+module.exports = { dropOrphanPatients, dropInvoicesOfVisits };

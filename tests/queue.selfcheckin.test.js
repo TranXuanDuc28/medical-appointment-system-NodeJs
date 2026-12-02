@@ -89,6 +89,7 @@ test("tự check-in quá sớm bị chặn (TOO_EARLY), trong cửa sổ thì đ
     const bookings = uids.length ? await db.Appointment.findAll({ where: { bookedByUserId: uids }, attributes: ["id"], raw: true }) : [];
     const tickets = await db.Visit.findAll({ where: { roomId: created.rooms }, attributes: ["id"], raw: true });
     if (tickets.length) await db.QueueEvent.destroy({ where: { ticketId: tickets.map((x) => x.id) } });
+    await require("../src/utils/devPurge").dropInvoicesOfVisits(db, { roomId: created.rooms });
     await db.Visit.destroy({ where: { roomId: created.rooms } });
     if (bookings.length) await db.Appointment.destroy({ where: { id: bookings.map((b) => b.id) } });
     if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });

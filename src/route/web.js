@@ -97,6 +97,8 @@ let initWebRoutes = (app) => {
   router.get("/api/queue/triage", queueController.triageList);
   router.get("/api/queue/patients/search", queueController.searchPatients);
   router.get("/api/queue/billing/walk-in", queueController.walkInBills);
+  router.get("/api/billing/invoices", queueController.invoices);
+  router.post("/api/billing/invoices/:id/pay", queueController.payInvoice);
   router.get("/api/queue/stats", queueController.stats);
   router.post("/api/queue/doctor/call-next", queueController.callNext);
   router.get("/api/queue/doctor/board", queueController.doctorBoard);

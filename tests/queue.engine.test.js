@@ -70,8 +70,16 @@ const cleanup = async (ctx) => {
   const uids = users.map((u) => u.id);
   const tickets = await db.Visit.findAll({ where: { roomId: created.rooms }, attributes: ["id"], raw: true });
   const tids = tickets.map((t) => t.id);
-  if (tids.length) await db.Payment.destroy({ where: { queueTicketId: tids } }); // hoá đơn vãng lai tham chiếu vé (RESTRICT)
+  if (tids.length) { // hoá đơn tham chiếu lượt khám (RESTRICT): xoá giao dịch, dòng, hoá đơn trước
+    const invs = (await db.Invoice.findAll({ where: { visitId: tids }, attributes: ["id"], raw: true })).map((i) => i.id);
+    if (invs.length) {
+      await db.Payment.destroy({ where: { invoiceId: invs } });
+      await db.InvoiceItem.destroy({ where: { invoiceId: invs } });
+      await db.Invoice.destroy({ where: { id: invs } });
+    }
+  }
   if (tids.length) await db.QueueEvent.destroy({ where: { ticketId: tids } });
+  await require("../src/utils/devPurge").dropInvoicesOfVisits(db, { roomId: created.rooms });
   await db.Visit.destroy({ where: { roomId: created.rooms } });
   if (uids.length) await db.Appointment.destroy({ where: { bookedByUserId: uids } });
   if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
@@ -495,28 +503,79 @@ test("thu tiền vãng lai: chỉ vé vãng lai đã khám xong, mỗi vé một
 
     const paid = await billing.billWalkIn({ ticketId: w.id, amount: 150000, method: "TRANSFER", actor: cashier });
     assert.equal(paid.amount, 150000);
-    const row = await db.Payment.findOne({ where: { queueTicketId: w.id }, raw: true });
-    assert.equal(row.bookingId, null, "hoá đơn vãng lai không gắn lịch hẹn");
+    const inv = await db.Invoice.findOne({ where: { visitId: w.id }, include: [{ model: db.InvoiceItem, as: "items" }, { model: db.Payment, as: "payments" }], raw: false });
+    assert.equal(inv.status, "PAID");
+    assert.equal(Number(inv.total), 150000, "tổng hoá đơn = tổng các dòng; thu ngân nhập khác giá khám thì điều chỉnh dòng tiền khám");
+    assert.deepEqual(inv.items.map((i) => i.kind), ["EXAM"]);
+    assert.equal(inv.payments.length, 1);
+    const row = inv.payments[0];
     assert.equal(Number(row.amount), 150000);
-    assert.equal(row.paymentMethod, "TRANSFER");
+    assert.equal(row.method, "TRANSFER");
     assert.ok(row.paidAt, "ghi nhận đã thanh toán ngay tại quầy");
-    assert.equal(row.cashier, "Thu Ngân");
+    assert.equal(row.cashierName, "Thu Ngân");
 
     const after = (await billing.listWalkInBills({ actor: cashier })).items.find((x) => x.ticketId === w.id);
     assert.equal(after.paid, true);
     assert.equal(after.amount, 150000);
     await expectErr(billing.billWalkIn({ ticketId: w.id, amount: 150000, actor: cashier }), "ALREADY");
-    assert.equal(await db.Payment.count({ where: { queueTicketId: w.id } }), 1, "không tạo hoá đơn thứ hai");
+    assert.equal(await db.Invoice.count({ where: { visitId: w.id } }), 1, "không tạo hoá đơn thứ hai");
+    assert.equal(await db.Payment.count({ where: { invoiceId: inv.id } }), 1, "không ghi giao dịch thứ hai");
 
-    // Vé đặt lịch đi theo luồng cũ, không thu ở đây
+    // Vé đặt lịch: chưa khám xong thì chưa có hoá đơn, chưa thu được
     const b = await makeConfirmedBooking(ctx, d1, "T1", "billbooked");
     const bt = await queue.checkIn({ bookingId: b.bookingId, actor: receptionist });
-    await expectErr(billing.billWalkIn({ ticketId: bt.id, amount: 150000, actor: cashier }), "NOT_ALLOWED");
-    assert.equal(bt.booking.status, "CONFIRMED", "vé trả trạng thái lịch hẹn (CONFIRMED = chưa khám xong, chưa lập đơn thuốc/hoá đơn) để giao diện nhắc bác sĩ");
-    assert.equal(bt.booking.billingStage, "NONE");
+    await expectErr(billing.billWalkIn({ ticketId: bt.id, amount: 150000, actor: cashier }), "INVALID_TRANSITION");
+    assert.equal(bt.booking.status, "CONFIRMED", "lịch hẹn vẫn CONFIRMED cho đến khi khám xong");
+    assert.equal(await db.Invoice.count({ where: { visitId: bt.id } }), 0, "chưa khám xong thì chưa có hoá đơn");
 
-    // Ràng buộc DB: hoá đơn phải gắn lịch hẹn hoặc vé
-    await assert.rejects(db.Payment.create({ amount: 1, paymentMethod: "CASH" }), /chk_payments_subject|constraint/i);
+    // Ràng buộc DB: số tiền giao dịch không âm; mỗi lượt khám tối đa một hoá đơn
+    await assert.rejects(db.Payment.create({ invoiceId: inv.id, method: "CASH", amount: -1, paidAt: new Date() }), /chk_payment_tx_amount|constraint/i);
+    await assert.rejects(db.Invoice.create({ visitId: w.id, status: "UNPAID", total: 0 }), /uq_invoices_visit|Duplicate|unique/i);
+  } finally {
+    await cleanup(ctx);
+  }
+});
+
+test("hoàn thành lượt khám đặt lịch: tự lập hoá đơn chưa thu (tiền khám theo giá bác sĩ), lịch hẹn thành FULFILLED, thu ngân thu theo mã hoá đơn", opt, async () => {
+  const ctx = await setup();
+  const { queue, doctors, receptionist, db, DEFAULT_ROLE_PERMISSIONS } = ctx;
+  const billing = require("../src/services/queue/queueBilling");
+  const [d1] = doctors;
+  try {
+    const cashierUser = await db.User.create({ email: `qtest-cashier2-${Date.now()}@example.com`, firstName: "Thu", lastName: "Ngân", roleId: "R4", isActive: true, tokenVersion: 0 });
+    ctx.created.users.push(cashierUser.id);
+    const cashier = { id: Number(cashierUser.id), permissions: new Set(DEFAULT_ROLE_PERMISSIONS.R4) };
+
+    const b = await makeConfirmedBooking(ctx, d1, "T2", "autoinvoice");
+    const t = await queue.checkIn({ bookingId: b.bookingId, actor: receptionist });
+    await queue.callNext({ doctorId: d1.id, actor: d1.actor });
+    await queue.startTicket({ ticketId: t.id, actor: d1.actor });
+    assert.equal((await db.Appointment.findOne({ where: { id: b.bookingId }, raw: true })).status, "CONFIRMED", "đang khám: lịch hẹn vẫn CONFIRMED");
+    assert.equal(await db.Invoice.count({ where: { visitId: t.id } }), 0);
+
+    await queue.finishTicket({ ticketId: t.id, actor: d1.actor });
+    assert.equal((await db.Appointment.findOne({ where: { id: b.bookingId }, raw: true })).status, "FULFILLED", "khám xong: lịch hẹn FULFILLED");
+    const inv = await db.Invoice.findOne({ where: { visitId: t.id }, include: [{ model: db.InvoiceItem, as: "items" }], raw: false });
+    assert.ok(inv, "tự lập hoá đơn khi hoàn thành");
+    assert.equal(inv.status, "UNPAID");
+    assert.equal(inv.items.length, 1);
+    assert.equal(inv.items[0].kind, "EXAM");
+    assert.equal(Number(inv.total), Number(inv.items[0].lineTotal), "tổng = tổng các dòng");
+    assert.ok(Number(inv.total) > 0);
+
+    // Danh sách thu ngân thấy cả vé đặt lịch (không chỉ vãng lai); lọc theo nguồn
+    const all = await billing.listInvoices({ actor: cashier });
+    const row = all.items.find((x) => x.invoiceId === Number(inv.id));
+    assert.ok(row && row.source === "APPOINTMENT" && row.paid === false);
+    assert.ok(!(await billing.listWalkInBills({ actor: cashier })).items.some((x) => x.invoiceId === Number(inv.id)), "danh sách vãng lai không lẫn vé đặt lịch");
+    await expectErr(billing.payInvoiceByCashier({ invoiceId: inv.id, actor: receptionist }), "FORBIDDEN");
+    await expectErr(billing.payInvoiceByCashier({ invoiceId: inv.id, amount: 1.5, actor: cashier }), "BAD_REQUEST");
+    await expectErr(billing.payInvoiceByCashier({ invoiceId: 987654321, actor: cashier }), "NOT_FOUND");
+
+    const paid = await billing.payInvoiceByCashier({ invoiceId: inv.id, method: "CARD", actor: cashier });
+    assert.equal(paid.amount, Number(inv.total));
+    await expectErr(billing.payInvoiceByCashier({ invoiceId: inv.id, actor: cashier }), "ALREADY");
+    assert.equal((await db.Invoice.findOne({ where: { id: inv.id }, raw: true })).status, "PAID");
   } finally {
     await cleanup(ctx);
   }

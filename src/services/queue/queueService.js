@@ -18,6 +18,7 @@ const { estimateForDoctor } = require("./queueEta");
 const { projectWalkInWait, rankCandidates } = require("./queueBalance");
 const queueAi = require("../ai/queueAi");
 const aiPredictions = require("../ai/aiPredictions");
+const billing = require("../billingService");
 const {
   STATUS, EVENT, ACTIVE_STATUSES, CONFIG, QueueError,
   canTransition, selfCheckInOpensAt, canSelfCheckInNow, computeSortAt, compareTickets, postponeSortAt, formatDisplayNo,
@@ -578,6 +579,9 @@ const finishTicket = ({ ticketId, actor }) =>
     const durationMin = Math.round(((finishedAt - new Date(ticket.startedAt)) / 60000) * 100) / 100;
     await ticket.update({ status: STATUS.COMPLETED, finishedAt }, { transaction: t });
     await logEvent(ticket.id, EVENT.FINISH, actor, { durationMin }, t);
+    // Hoàn thành lượt khám: lập hoá đơn UNPAID (tiền khám theo giá của bác sĩ) và đóng lịch hẹn ở trạng thái FULFILLED — cùng một giao dịch
+    await billing.createInvoice({ visitId: ticket.id, doctorId: ticket.doctorId }, t);
+    if (ticket.bookingId) await db.Appointment.update({ status: "FULFILLED" }, { where: { id: ticket.bookingId, status: "CONFIRMED" }, transaction: t });
     return { ticket };
   }, { event: EVENT.FINISH });
 
@@ -768,7 +772,7 @@ const TICKET_INCLUDE = [
   { model: db.User, as: "doctor", attributes: ["id", "firstName", "lastName"] },
   { model: db.Patient, as: "profile", attributes: ["id", "fullName", "dateOfBirth", "phoneNumber"], required: false },
   {
-    model: db.Appointment, as: "booking", attributes: ["id", "code", "bookedByUserId", "timeType", "status", "billingStage"], required: false,
+    model: db.Appointment, as: "booking", attributes: ["id", "code", "bookedByUserId", "timeType", "status"], required: false,
     include: [{ model: db.User, as: "patientData", attributes: ["firstName", "lastName"] }],
   },
 ];
@@ -796,7 +800,7 @@ const publicTicket = (t, eta) => {
     room: t.room ? { id: Number(t.room.id), code: t.room.code, name: t.room.name, floor: t.room.floor } : { id: Number(t.roomId) },
     doctor: t.doctor ? { id: Number(t.doctor.id), name: `${t.doctor.firstName} ${t.doctor.lastName}`.trim() } : { id: Number(t.doctorId) },
     patientName, patientId: t.profile && t.profile.id ? Number(t.profile.id) : null,
-    booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code, status: t.booking.status, billingStage: t.booking.billingStage } : null,
+    booking: t.booking ? { id: Number(t.booking.id), code: t.booking.code, status: t.booking.status } : null,
     checkInAt: t.checkInAt, calledAt: t.calledAt, startedAt: t.startedAt, finishedAt: t.finishedAt,
     callCount: t.callCount, postponedCount: t.postponedCount,
     ...(eta ? { aheadCount: eta.aheadCount, estimatedWaitMin: eta.waitMinutes, estimatedStartAt: eta.estimatedStartAt, etaBasis: eta.basis,

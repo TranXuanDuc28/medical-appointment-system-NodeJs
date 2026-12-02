@@ -115,6 +115,7 @@ const teardown = async (ctx) => {
   const { db, undo } = ctx;
   const tickets = await db.Visit.findAll({ where: { roomId: undo.rooms }, attributes: ["id"], raw: true });
   if (tickets.length) await db.QueueEvent.destroy({ where: { ticketId: tickets.map((t) => t.id) } });
+  await require("../src/utils/devPurge").dropInvoicesOfVisits(db, { roomId: undo.rooms });
   await db.Visit.destroy({ where: { roomId: undo.rooms } });
   if (undo.created.length) await db.Schedule.destroy({ where: { id: undo.created } });
   await db.Room.destroy({ where: { id: undo.rooms } });

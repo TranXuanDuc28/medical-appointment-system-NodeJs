@@ -42,8 +42,12 @@ const setup = async () => {
 
   const doc = await db.DoctorProfile.findOne({ attributes: ["doctorId"], raw: true });
   const created = { users: [], bookings: [], schedules: [] };
+  const fx = require("./helpers/billing")(db);
   let n = 0;
-  const makeBooking = async (statusId, invoiceAmount) => {
+  /**
+   * kind: "S2" (đã xác nhận, chưa khám) | "S4" (huỷ) | "NOINV" (đã khám nhưng chưa có hoá đơn: dữ liệu lệch) | "DONE" (đã khám, hoá đơn chưa thu = amount) | "PAID" (đã thu = amount)
+   */
+  const makeBooking = async (kind, invoiceAmount) => {
     n += 1;
     const tc = ["T1", "T2", "T3", "T5", "T6", "T7"][n % 6];
     const [sch, made] = await db.Schedule.findOrCreate({
@@ -52,25 +56,31 @@ const setup = async () => {
     if (made) created.schedules.push(sch.id);
     const u = await db.User.create({ email: `paytest-${n}-${Date.now()}@example.com`, firstName: "P", lastName: `T${n}`, roleId: "R3", isActive: true, tokenVersion: 0 });
     created.users.push(u.id);
-    const b = await db.Appointment.create({ code: `PY${Date.now() % 1e8}${n}`.slice(0, 16), doctorId: doc.doctorId, workDate: DATE, timeType: tc, bookedByUserId: u.id, statusId, source: "ONLINE" });
+    const b = await db.Appointment.create({ code: `PY${Date.now() % 1e8}${n}`.slice(0, 16), doctorId: doc.doctorId, workDate: DATE, timeType: tc, bookedByUserId: u.id, status: { S2: "CONFIRMED", S4: "CANCELLED", NOINV: "FULFILLED", DONE: "FULFILLED", PAID: "FULFILLED" }[kind], source: "ONLINE" });
     created.bookings.push(b.id);
-    if (invoiceAmount !== undefined) {
-      await db.Payment.create({ bookingId: b.id, amount: invoiceAmount, cashier: "Chờ thanh toán", paymentMethod: "CASH", description: JSON.stringify({ examinationFee: invoiceAmount, totalFee: invoiceAmount }) });
-    }
+    if (kind === "DONE" || kind === "PAID") await fx.finishWithInvoice({ id: b.id, doctorId: doc.doctorId, workDate: DATE }, { exam: invoiceAmount, paid: kind === "PAID" });
     return Number(b.id);
   };
-  const statusOf = async (id) => (await db.Appointment.findOne({ where: { id }, raw: false })).statusId;
-  const webhook = (bookingId, amount, tid) =>
-    svc.postConfirmPayment({ data: { description: `BOOKING${bookingId}`, amount, tid: tid || `t-${bookingId}-${Date.now()}-${Math.random()}` } }, null);
+  /** Trạng thái theo mã cũ: S2/S4 theo lịch hẹn; đã khám xong thì S5 (hoá đơn đã thu) / S6 (chưa thu) / S3 (chưa có hoá đơn). */
+  const statusOf = async (id) => {
+    const a = await db.Appointment.findOne({ where: { id }, raw: false });
+    if (a.status !== "FULFILLED") return a.statusId;
+    const inv = await fx.invoiceOf(id);
+    return !inv ? "S3" : inv.status === "PAID" ? "S5" : "S6";
+  };
+  const invoiceIdOf = async (id) => { const i = await fx.invoiceOf(id); return i ? Number(i.id) : null; };
+  const send = (description, amount, tid) => svc.postConfirmPayment({ data: { description, amount, tid: tid || `t-${description}-${Date.now()}-${Math.random()}` } }, null);
+  const webhook = (bookingId, amount, tid) => send(`BOOKING${bookingId}`, amount, tid);
+  const webhookInv = (invoiceId, amount, tid) => send(`INV${invoiceId}`, amount, tid);
 
   const cleanup = async () => {
     payOS.paymentRequests.create = realCreate;
-    await db.Payment.destroy({ where: { bookingId: created.bookings } });
+    await fx.cleanup();
     await db.Appointment.destroy({ where: { id: created.bookings } });
     if (created.schedules.length) await db.Schedule.destroy({ where: { id: created.schedules } });
     if (created.users.length) await db.User.destroy({ where: { id: created.users }, force: true });
   };
-  return { svc, calls, makeBooking, statusOf, webhook, cleanup };
+  return { svc, calls, makeBooking, statusOf, invoiceIdOf, webhook, webhookInv, cleanup, fx };
 };
 
 test("tạo link: từ chối lịch chưa khám / chưa có hoá đơn / đã thanh toán / mã sai, không gọi PayOS", opt, async () => {
@@ -78,11 +88,10 @@ test("tạo link: từ chối lịch chưa khám / chưa có hoá đơn / đã t
   try {
     const bad = [
       [await s.makeBooking("S2"), "chưa khám (S2, không hoá đơn)"],
-      [await s.makeBooking("S2", 300000), "chưa khám dù có hoá đơn"],
-      [await s.makeBooking("S3"), "đã khám nhưng chưa có hoá đơn"],
-      [await s.makeBooking("S6", 0), "hoá đơn 0đ"],
-      [await s.makeBooking("S5", 300000), "đã thanh toán"],
-      [await s.makeBooking("S4", 300000), "đã huỷ"],
+      [await s.makeBooking("NOINV"), "đã khám nhưng chưa có hoá đơn"],
+      [await s.makeBooking("DONE", 0), "hoá đơn 0đ"],
+      [await s.makeBooking("PAID", 300000), "đã thanh toán"],
+      [await s.makeBooking("S4"), "đã huỷ"],
     ];
     for (const [id, why] of bad) {
       const r = await s.svc.createPayOSPaymentLink({ bookingId: id, amount: 1000 });
@@ -100,14 +109,16 @@ test("tạo link: từ chối lịch chưa khám / chưa có hoá đơn / đã t
 test("tạo link: số tiền lấy từ hoá đơn, bỏ qua amount/description/returnUrl lạ từ client", opt, async () => {
   const s = await setup();
   try {
-    const id = await s.makeBooking("S6", 300000);
+    const id = await s.makeBooking("DONE", 300000);
+    const invId = await s.invoiceIdOf(id);
     const r = await s.svc.createPayOSPaymentLink({
       bookingId: id, amount: 1000, description: "TUY Y", returnUrl: "https://evil.example/steal", cancelUrl: "http://localhost:3000.evil.com/x",
     });
     assert.equal(r.errCode, 0);
     const body = s.calls[0];
     assert.equal(body.amount, 300000, "phải dùng số tiền hoá đơn");
-    assert.equal(body.description, `BOOKING${id}`);
+    assert.equal(body.description, `INV${invId}`, "nội dung chuyển khoản mang mã hoá đơn");
+    assert.equal(Math.floor(body.orderCode / 1e6), invId, "orderCode suy ra được hoá đơn");
     assert.equal(body.returnUrl, "http://localhost:3000/payment-success", "returnUrl lạ bị thay bằng mặc định");
     assert.equal(body.cancelUrl, "http://localhost:3000/payment-cancel", "tên miền giả mạo kiểu localhost:3000.evil.com bị chặn");
     assert.ok(Number.isSafeInteger(body.orderCode));
@@ -129,14 +140,14 @@ test("webhook: lịch chưa khám (S2) không được đánh dấu đã thanh t
     assert.notEqual(r.errCode, 0);
     assert.equal(await s.statusOf(noInvoice), "S2");
 
-    const withInvoice = await s.makeBooking("S2", 300000);
-    assert.notEqual((await s.webhook(withInvoice, 300000)).errCode, 0);
-    assert.equal(await s.statusOf(withInvoice), "S2");
-
-    const noAmount = await s.makeBooking("S3", 0);
-    const r3 = await s.webhook(noAmount, 5000);
+    const noInvoice2 = await s.makeBooking("NOINV");
+    const r3 = await s.webhook(noInvoice2, 5000);
     assert.notEqual(r3.errCode, 0);
-    assert.equal(await s.statusOf(noAmount), "S3", "không có hoá đơn hợp lệ thì không nhận");
+    assert.equal(await s.statusOf(noInvoice2), "S3", "không có hoá đơn hợp lệ thì không nhận");
+
+    const zero = await s.makeBooking("DONE", 0);
+    assert.notEqual((await s.webhook(zero, 5000)).errCode, 0, "hoá đơn 0đ không nhận");
+    assert.equal(await s.statusOf(zero), "S6");
   } finally {
     await s.cleanup();
   }
@@ -145,7 +156,7 @@ test("webhook: lịch chưa khám (S2) không được đánh dấu đã thanh t
 test("webhook: thiếu tiền bị từ chối; đủ tiền thì S5; gửi lại cùng giao dịch không xử lý đôi", opt, async () => {
   const s = await setup();
   try {
-    const id = await s.makeBooking("S6", 300000);
+    const id = await s.makeBooking("DONE", 300000);
     const short = await s.webhook(id, 1000);
     assert.notEqual(short.errCode, 0);
     assert.equal(await s.statusOf(id), "S6");
@@ -158,10 +169,34 @@ test("webhook: thiếu tiền bị từ chối; đủ tiền thì S5; gửi lạ
     assert.equal(again.errCode, 0);
     assert.match(again.errMessage, /already processed/i);
 
-    // S3 (vừa kê đơn, chưa sang S6) cũng thanh toán được khi đủ tiền
-    const id3 = await s.makeBooking("S3", 150000);
+    // trả dư vẫn nhận, ghi đúng số thực nhận
+    const id3 = await s.makeBooking("DONE", 150000);
     assert.equal((await s.webhook(id3, 200000)).errCode, 0, "trả dư vẫn nhận");
     assert.equal(await s.statusOf(id3), "S5");
+    const inv3 = await s.fx.invoiceOf(id3);
+    assert.equal(inv3.payments.length, 1);
+    assert.equal(Number(inv3.payments[0].amount), 200000);
+    assert.equal(inv3.payments[0].method, "TRANSFER_QR");
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test("webhook theo mã hoá đơn INV<id> (link mới): thiếu tiền bị từ chối, đủ tiền thì PAID, gửi lại không xử lý đôi, mã không tồn tại báo lỗi", opt, async () => {
+  const s = await setup();
+  try {
+    const id = await s.makeBooking("DONE", 300000);
+    const invId = await s.invoiceIdOf(id);
+    assert.notEqual((await s.webhookInv(invId, 1000)).errCode, 0);
+    assert.equal(await s.statusOf(id), "S6");
+    const ok = await s.webhookInv(invId, 300000, `inv-${invId}`);
+    assert.equal(ok.errCode, 0);
+    assert.equal(await s.statusOf(id), "S5");
+    const again = await s.webhookInv(invId, 300000, `inv-${invId}`);
+    assert.equal(again.errCode, 0);
+    assert.match(again.errMessage, /already processed/i);
+    assert.equal((await s.fx.invoiceOf(id)).payments.length, 1);
+    assert.notEqual((await s.webhookInv(987654321, 300000)).errCode, 0);
   } finally {
     await s.cleanup();
   }
