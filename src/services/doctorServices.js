@@ -283,6 +283,24 @@ const buildDoctorDetail = async (inputId, lang) => {
   plain.image = imageToString(plain.image);
   plain.Markdown = entry ? markdownShape(entry.tr) : null;
   plain.Doctor_Infor = entry ? doctorInforShape(entry, lang, { dropIds: true }) : null;
+  if (entry && plain.Doctor_Infor) {
+    const specList =
+      entry.profile.doctorSpecialty && entry.profile.doctorSpecialty.specialtyData;
+    const specName = specList && specList[0] ? specList[0].name : null;
+    if (specName) {
+      plain.Doctor_Infor.specialtyName = specName;
+      plain.Doctor_Infor.specialtyData = { name: specName };
+    }
+    if (entry.profile.specialtyId) {
+      const room = await db.Room.findOne({
+        where: { specialtyId: entry.profile.specialtyId, isActive: true },
+        attributes: ["id", "code", "name", "floor"],
+        order: [["id", "ASC"]],
+        raw: true,
+      });
+      plain.assignedRoom = room || null;
+    }
+  }
   return plain;
 };
 
@@ -293,25 +311,98 @@ let getDetailDoctorByIdServices = async (inputId, lang) => {
   return { errCode: 0, data: await buildDoctorDetail(inputId, lang) };
 };
 
+const sanitizeCapacity = (raw, fallback) => {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) return fallback;
+  return Math.min(n, 20);
+};
+
 let bulkCreateScheduleServices = async (data) => {
-  if (!data || !data.arrSchedule || !data.doctorId || !data.formatedDate) {
+  if (!data || !Array.isArray(data.arrSchedule) || !data.doctorId || !data.formatedDate) {
     return { errCode: 1, errMessage: "Missing required param !" };
   }
-  const maxNumber = getMaxNumberSchedule();
+  const defaultMax = getMaxNumberSchedule();
+  const baseMax = sanitizeCapacity(data.maxNumber, defaultMax);
   const rows = [];
   const seen = new Set();
   for (const item of data.arrSchedule || []) {
     const workDate = msToDate(item.date ?? data.formatedDate);
-    const doctorId = item.doctorId ?? data.doctorId;
+    const doctorId = Number(item.doctorId ?? data.doctorId);
     if (!workDate || !item.timeType) {
       return { errCode: 1, errMessage: "Missing required param !" };
     }
     const key = `${doctorId}|${workDate}|${item.timeType}`;
     if (seen.has(key)) continue; // trùng ngay trong yêu cầu
     seen.add(key);
-    rows.push({ doctorId, workDate, timeType: item.timeType, maxNumber });
+    const maxNumber = sanitizeCapacity(item.maxNumber, baseMax);
+    rows.push({ doctorId, workDate, timeType: item.timeType, maxNumber, isClosed: false });
   }
 
+  // Chế độ đồng bộ đầy đủ (sync: true): tạo mới, cập nhật sức chứa/mở lại, xóa ca đã tắt nếu chưa có BN đặt
+  if (data.sync === true) {
+    const targetDateSet = new Set();
+    const rawDates = Array.isArray(data.targetDates) && data.targetDates.length
+      ? data.targetDates
+      : [data.formatedDate];
+    for (const d of rawDates) {
+      const wd = msToDate(d);
+      if (wd) targetDateSet.add(wd);
+    }
+    for (const r of rows) targetDateSet.add(r.workDate);
+
+    const targetDates = [...targetDateSet];
+    const doctorId = Number(data.doctorId);
+    const bookingService = require("./bookingService");
+    const lockedSlots = [];
+
+    for (const workDate of targetDates) {
+      const [existing, occupied] = await Promise.all([
+        db.Schedule.findAll({
+          where: { doctorId, workDate },
+          raw: true,
+        }),
+        bookingService.occupancyOfDay(doctorId, workDate),
+      ]);
+
+      const desiredForDay = rows.filter((r) => r.workDate === workDate);
+      const desiredByTime = new Map(desiredForDay.map((r) => [r.timeType, r]));
+      const existingByTime = new Map(existing.map((e) => [e.timeType, e]));
+
+      const toCreate = [];
+      for (const [timeType, desired] of desiredByTime.entries()) {
+        const cur = existingByTime.get(timeType);
+        const taken = occupied.get(timeType) || 0;
+        const safeCap = Math.max(desired.maxNumber, taken);
+        if (!cur) {
+          toCreate.push({ doctorId, workDate, timeType, maxNumber: safeCap, isClosed: false });
+        } else if (cur.isClosed || Number(cur.maxNumber) !== safeCap) {
+          await db.Schedule.update(
+            { isClosed: false, maxNumber: safeCap },
+            { where: { id: cur.id } }
+          );
+        }
+      }
+
+      if (toCreate.length) {
+        await db.Schedule.bulkCreate(toCreate, { ignoreDuplicates: true });
+      }
+
+      // Các ca bị bỏ chọn: chỉ xóa nếu chưa có bệnh nhân đặt; đã có người đặt thì bảo vệ
+      for (const cur of existing) {
+        if (desiredByTime.has(cur.timeType)) continue;
+        const taken = occupied.get(cur.timeType) || 0;
+        if (taken > 0) {
+          lockedSlots.push({ workDate, timeType: cur.timeType, bookedCount: taken });
+        } else {
+          await db.Schedule.destroy({ where: { id: cur.id } });
+        }
+      }
+    }
+
+    return { errCode: 0, errMessage: "OK", lockedSlots };
+  }
+
+  // Chế độ cũ (tương thích ngược cho caller không gửi sync: true)
   if (rows.length) {
     const dates = [...new Set(rows.map((r) => r.workDate))];
     const existing = await db.Schedule.findAll({
@@ -411,6 +502,12 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
       attributes: isCashier ? ["id", ...patientAttrs] : patientAttrs,
       include: [{ model: db.AllCode, as: "genderData", attributes: LABELS }],
     },
+    {
+      model: db.Patient,
+      as: "patient",
+      attributes: ["id", "fullName", "dateOfBirth", "phoneNumber", "gender", "address", "insuranceNumber", "allergies"],
+      required: false,
+    },
     { model: db.AllCode, as: "timeTypeDataPatient", attributes: LABELS },
   ];
 
@@ -422,13 +519,73 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
   });
   const plains = rows.map((r) => r.get({ plain: true }));
   const bundle = await loadDoctorBundle(plains.map((p) => p.doctorId), lang);
-  // Thu ngân: hoá đơn (kèm dòng, giao dịch) của từng lịch hẹn, tải một lần
+  // Lượt khám, hoá đơn (kèm dòng, giao dịch) và bệnh án (cho bác sĩ) của từng lịch hẹn, tải một lần
+  const visitByAppointment = new Map();
   const invoiceByAppointment = new Map();
-  if (isCashier && plains.length) {
-    const visits = await db.Visit.findAll({ where: { bookingId: { [Op.in]: plains.map((p) => p.id) } }, attributes: ["id", "bookingId"], raw: true });
-    const byVisit = new Map(visits.map((v) => [Number(v.id), Number(v.bookingId)]));
-    const invs = visits.length ? await db.Invoice.findAll({ where: { visitId: { [Op.in]: visits.map((v) => v.id) } }, include: [{ model: db.InvoiceItem, as: "items" }, { model: db.Payment, as: "payments" }], raw: false }) : [];
-    for (const i of invs) invoiceByAppointment.set(byVisit.get(Number(i.visitId)), i);
+  const encounterByAppointment = new Map();
+  if (plains.length) {
+    const visits = await db.Visit.findAll({
+      where: { bookingId: { [Op.in]: plains.map((p) => p.id) } },
+      attributes: ["id", "bookingId", "displayNo", "status", "priority", "triageNote", "checkInAt", "calledAt", "startedAt", "finishedAt"],
+      order: [["id", "DESC"]],
+      raw: true,
+    });
+    const byVisit = new Map();
+    for (const v of visits) {
+      const bId = Number(v.bookingId);
+      if (!visitByAppointment.has(bId)) {
+        visitByAppointment.set(bId, v);
+        byVisit.set(Number(v.id), bId);
+      }
+    }
+    const visitIds = [...byVisit.keys()];
+    if (visitIds.length) {
+      const [invs, encs] = await Promise.all([
+        db.Invoice.findAll({
+          where: { visitId: { [Op.in]: visitIds } },
+          include: [{ model: db.InvoiceItem, as: "items" }, { model: db.Payment, as: "payments" }],
+          raw: false,
+        }),
+        isCashier
+          ? Promise.resolve([])
+          : db.Encounter.findAll({
+              where: { visitId: { [Op.in]: visitIds } },
+              include: [{ model: db.PrescriptionItem, as: "items" }],
+              raw: false,
+            }),
+      ]);
+      for (const i of invs) {
+        const bId = byVisit.get(Number(i.visitId));
+        if (bId) invoiceByAppointment.set(bId, i);
+      }
+      for (const e of encs) {
+        const ep = e.get({ plain: true });
+        const bId = byVisit.get(Number(ep.visitId));
+        if (bId) {
+          const items = (ep.items || [])
+            .slice()
+            .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+            .map((it) => ({
+              medicineId: it.medicineId,
+              name: it.name,
+              quantity: it.quantity,
+              unitPrice: Number(it.unitPrice) || 0,
+              dosage: it.dosage || "",
+              note: it.instruction || "",
+            }));
+          encounterByAppointment.set(bId, {
+            id: ep.id,
+            diagnosis: ep.diagnosis || "",
+            clinicalExam: ep.clinicalExam || "",
+            detailExam: ep.detailExam || "",
+            conclusion: ep.conclusion || "",
+            advice: ep.advice || "",
+            allergy: ep.allergy || "",
+            items,
+          });
+        }
+      }
+    }
   }
 
   const data = [];
@@ -437,9 +594,31 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
     // Nhánh bác sĩ: Doctor_Infor là INNER JOIN trong code cũ; nhánh thu ngân: required:false
     if (!entry && !isCashier) continue;
     const b = appointmentRow(p);
-    if (isCashier) {
-      const inv = invoiceByAppointment.get(Number(p.id));
-      b.invoice = inv ? invoiceView(inv) : null;
+    if (b.patientData && p.patient) {
+      b.patientData = {
+        ...b.patientData,
+        dateOfBirth: p.patient.dateOfBirth || null,
+      };
+    }
+    b.patientProfile = p.patient || null;
+    const inv = invoiceByAppointment.get(Number(p.id));
+    b.invoice = inv ? invoiceView(inv) : null;
+    if (!isCashier) {
+      const v = visitByAppointment.get(Number(p.id));
+      b.visit = v
+        ? {
+            id: v.id,
+            displayNo: v.displayNo,
+            status: v.status,
+            priority: v.priority,
+            triageNote: v.triageNote || null,
+            checkInAt: v.checkInAt,
+            calledAt: v.calledAt,
+            startedAt: v.startedAt,
+            finishedAt: v.finishedAt,
+          }
+        : null;
+      b.encounter = encounterByAppointment.get(Number(p.id)) || null;
     }
     if (entry) {
       const info = doctorInforShape(entry, lang, { noLookups: true });
