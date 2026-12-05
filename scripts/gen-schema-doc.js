@@ -10,9 +10,9 @@ const mysql = require("mysql2/promise");
 
 const GROUPS = [
   ["Người dùng, phân quyền, nhật ký", ["users", "refresh_tokens", "device_tokens", "rbac_roles", "rbac_permissions", "rbac_role_permissions", "access_audit_logs", "app_settings", "notifications", "messages"]],
-  ["Bệnh nhân và lịch hẹn", ["patients", "account_patients", "appointments", "appointment_slots", "time_slots"]],
+  ["Bệnh nhân và lịch hẹn", ["patients", "account_patients", "appointments", "appointment_reschedules", "appointment_slots", "time_slots"]],
   ["Hàng đợi và lượt khám", ["visits", "visit_calls", "queue_counters", "queue_events", "priority_reasons", "rooms"]],
-  ["Khám bệnh, hoá đơn, thanh toán", ["encounters", "prescription_items", "medicines", "invoices", "invoice_items", "payments"]],
+  ["Khám bệnh, hoá đơn, thanh toán", ["encounters", "prescription_items", "medicines", "invoices", "invoice_items", "payments", "visit_feedback"]],
   ["AI và dự đoán thời gian chờ", ["ai_predictions", "ml_model_versions", "symptom_intakes", "health_assessments"]],
   ["Danh mục, nội dung giới thiệu", ["reference_codes", "specialties", "specialty_translations", "hospital_profile", "hospital_profile_translations", "facilities", "doctor_profiles", "doctor_profile_translations", "packages", "handbooks", "handbook_translations", "feedbacks", "questions", "question_options", "category_questions"]],
   ["Lưu trữ dữ liệu cũ", ["legacy_medical_records", "legacy_clinics", "legacy_clinic_translations", "legacy_clinic_links"]],
