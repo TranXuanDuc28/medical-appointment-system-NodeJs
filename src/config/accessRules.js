@@ -118,6 +118,7 @@ module.exports = {
     ["POST", "/api/payos/create-payment-link", [P.PAYMENT_CONFIRM]],
 
     // ---- Chat / upload ----
+    ["GET", "/api/chat/contacts", AUTH],
     ["GET", "/api/get-msg/:receiverId", AUTH],
     ["POST", "/api/del-msg/:id", AUTH],
     ["POST", "/api/upload-file", AUTH],

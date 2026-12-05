@@ -821,6 +821,7 @@ const publicTicket = (t, eta) => {
     room: t.room ? { id: Number(t.room.id), code: t.room.code, name: t.room.name, floor: t.room.floor } : { id: Number(t.roomId) },
     doctor: t.doctor ? { id: Number(t.doctor.id), name: `${t.doctor.firstName} ${t.doctor.lastName}`.trim() } : { id: Number(t.doctorId) },
     patientName, patientId: t.profile && t.profile.id ? Number(t.profile.id) : null,
+    patientUserId: t.booking && t.booking.bookedByUserId ? Number(t.booking.bookedByUserId) : null,
     phoneNumber: (t.profile && t.profile.phoneNumber) || null,
     dateOfBirth: (t.profile && t.profile.dateOfBirth) || null,
     gender: t.profile && t.profile.gender ? t.profile.gender : null,

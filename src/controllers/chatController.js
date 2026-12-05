@@ -41,8 +41,22 @@ let delMsg = async (req, res) => {
   }
 };
 
+let getContacts = async (req, res) => {
+  try {
+    let infor = await chatServices.getChatContacts(req.user.id, req.user.roleId);
+    return res.status(200).json(infor);
+  } catch (e) {
+    console.error("getContacts error:", e);
+    return res.status(200).json({
+      errCode: -1,
+      errMessage: "Error from the server",
+    });
+  }
+};
+
 module.exports = {
   // saveMsg: saveMsg,
   getMsg: getMsg,
+  getContacts: getContacts,
   delMsg: delMsg,
 };

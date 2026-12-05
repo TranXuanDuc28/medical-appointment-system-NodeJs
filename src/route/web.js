@@ -256,6 +256,7 @@ let initWebRoutes = (app) => {
   router.post("/api/casso/webhook", doctorController.postConfirmPayment);
   router.post("/api/send-payment", doctorController.sendPayment);
   // router.post("/api/save-msg", chatController.saveMsg);
+  router.get("/api/chat/contacts", chatController.getContacts);
   router.get("/api/get-msg/:receiverId", chatController.getMsg);
   router.post("/api/del-msg/:id", chatController.delMsg);
 
