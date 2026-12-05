@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 import { Op } from "sequelize";
 import db from "../models";
 require("dotenv").config();
@@ -68,7 +69,7 @@ const pushToUser = async (userId, title, body, data) => {
     const tokens = await getTokens(userId);
     await Promise.all(tokens.map((t) => Promise.resolve(sendPushNotification(t, title, body, data)).catch(() => {})));
   } catch (e) {
-    console.error("pushToUser failed:", e && e.message);
+    logger.error("pushToUser failed:", e && e.message);
   }
 };
 
@@ -881,7 +882,7 @@ let getListGDPR = () => {
         data: data.data.records,
       });
     } catch (error) {
-      console.error("Error fetching GDPR data:", error);
+      logger.error("Error fetching GDPR data:", error);
       resolve({
         errCode: 1,
         errMessage: "Failed to fetch GDPR data",
@@ -941,7 +942,7 @@ let updateBookingPaymentStatus = async (bookingId, amount, transactionDateTime, 
   }
   if (result.status !== "ok") {
     // Tiền có thể đã vào tài khoản nhưng không ghi nhận được: log để đối soát thủ công
-    if (result.status !== "duplicate") console.warn(`⚠️ [Payment] Không ghi nhận thanh toán ${invId > 0 ? "hoá đơn " + invId : "booking " + id} (${result.status}), số tiền ${paidAmount}, ref ${ref}`);
+    if (result.status !== "duplicate") logger.warn(`⚠️ [Payment] Không ghi nhận thanh toán ${invId > 0 ? "hoá đơn " + invId : "booking " + id} (${result.status}), số tiền ${paidAmount}, ref ${ref}`);
     return result;
   }
 
@@ -957,7 +958,7 @@ let updateBookingPaymentStatus = async (bookingId, amount, transactionDateTime, 
       language: "vi",
     });
   } catch (e) {
-    console.error("Gửi email xác nhận thanh toán thất bại:", e);
+    logger.error("Gửi email xác nhận thanh toán thất bại:", e);
   }
   // Emit PAYMENT_CONFIRMED to cashier and patient
   try {
@@ -980,7 +981,7 @@ let updateBookingPaymentStatus = async (bookingId, amount, transactionDateTime, 
       }
     }
   } catch (e) {
-    console.error("Emit PAYMENT_CONFIRMED thất bại:", e);
+    logger.error("Emit PAYMENT_CONFIRMED thất bại:", e);
   }
   if (patient) {
     await pushToUser(
@@ -1018,9 +1019,9 @@ let postConfirmPayment = async (inputData, io) => {
   if (inputData && inputData.signature && payOS) {
     try {
       paymentData = await payOS.webhooks.verify(inputData);
-      console.log("✅ PayOS webhook verified successfully:", paymentData);
+      logger.info("✅ PayOS webhook verified successfully:", paymentData);
     } catch (verifyError) {
-      console.warn("⚠️ PayOS webhook signature verification failed:", verifyError.message);
+      logger.warn("⚠️ PayOS webhook signature verification failed:", verifyError.message);
       paymentData = inputData.data || inputData;
     }
   } else if (inputData && inputData.data) {
@@ -1043,7 +1044,7 @@ let postConfirmPayment = async (inputData, io) => {
   const match = String(description).match(/(BOOKING|INV)[:\s#\-_]*(\d+)/i);
 
   if (!match) {
-    console.warn("Không tìm thấy mã lịch hẹn/hoá đơn trong description:", description);
+    logger.warn("Không tìm thấy mã lịch hẹn/hoá đơn trong description:", description);
     return { error: 0, errCode: 0, message: "Webhook processed (no matching booking pattern)" };
   }
 
@@ -1126,7 +1127,7 @@ let createPayOSPaymentLink = (data) => {
         data: paymentLinkRes,
       });
     } catch (e) {
-      console.error("Lỗi tạo link thanh toán PayOS:", e);
+      logger.error("Lỗi tạo link thanh toán PayOS:", e);
       resolve({
         errCode: 1,
         errMessage: e.message || "Tạo link thanh toán thất bại",
@@ -1137,7 +1138,7 @@ let createPayOSPaymentLink = (data) => {
 
 // Handle PayOS Webhook
 let handlePayOSWebhook = async (webhookBody, io) => {
-  console.log("👉 [PayOS Webhook] Nhận dữ liệu webhook:", JSON.stringify(webhookBody, null, 2));
+  logger.info("👉 [PayOS Webhook] Nhận dữ liệu webhook:", JSON.stringify(webhookBody, null, 2));
 
   if (!webhookBody) {
     return { errCode: 1, errMessage: "Missing webhook data" };
@@ -1150,7 +1151,7 @@ let handlePayOSWebhook = async (webhookBody, io) => {
   // Test webhook của PayOS (kiểm tra kết nối): không có tác dụng phụ nên xử lý trước khi xác thực chữ ký
   const rawData = webhookBody.data || {};
   if (rawData.orderCode === 123 || rawData.description === "test" || webhookBody.description === "test") {
-    console.log("ℹ️ [PayOS Webhook] Xử lý test webhook");
+    logger.info("ℹ️ [PayOS Webhook] Xử lý test webhook");
     return { error: 0, errCode: 0, message: "PayOS test webhook received successfully" };
   }
 
@@ -1159,9 +1160,9 @@ let handlePayOSWebhook = async (webhookBody, io) => {
   let verifiedData = null;
   try {
     verifiedData = await payOS.webhooks.verify(webhookBody);
-    console.log("✅ [PayOS Webhook] Signature verified thành công");
+    logger.info("✅ [PayOS Webhook] Signature verified thành công");
   } catch (verifyError) {
-    console.warn("⛔ [PayOS Webhook] Chữ ký không hợp lệ, từ chối:", verifyError.message);
+    logger.warn("⛔ [PayOS Webhook] Chữ ký không hợp lệ, từ chối:", verifyError.message);
     return { errCode: 6, errMessage: "Invalid webhook signature" };
   }
 
@@ -1176,7 +1177,7 @@ let handlePayOSWebhook = async (webhookBody, io) => {
         String(verifiedData.desc).toLowerCase().includes("thành công")));
 
   if (!isSuccess) {
-    console.warn("⚠️ [PayOS Webhook] Giao dịch không thành công:", verifiedData);
+    logger.warn("⚠️ [PayOS Webhook] Giao dịch không thành công:", verifiedData);
     return { errCode: 4, errMessage: "Transaction was not successful" };
   }
 
@@ -1186,7 +1187,7 @@ let handlePayOSWebhook = async (webhookBody, io) => {
     (webhookBody.data && webhookBody.data.description) ||
     "";
 
-  console.log("👉 [PayOS Webhook] Nội dung giao dịch (description):", rawDescription);
+  logger.info("👉 [PayOS Webhook] Nội dung giao dịch (description):", rawDescription);
 
   // Hỗ trợ BOOKING123, BOOKING 123, BOOKING: 123, BOOKING#123, BOOKING-123 (booking id là số nguyên)
   // Mã mới INV<mã hoá đơn> (link PayOS tạo từ pha 5a); BOOKING<id> chỉ còn để nhận link cũ đã phát hành.
@@ -1196,11 +1197,11 @@ let handlePayOSWebhook = async (webhookBody, io) => {
   const invoiceCodeId = match && isInvoiceCode ? match[2] : null;
 
   if (!bookingId && !invoiceCodeId) {
-    console.warn("⚠️ [PayOS Webhook] Không tìm thấy bookingId trong:", rawDescription);
+    logger.warn("⚠️ [PayOS Webhook] Không tìm thấy bookingId trong:", rawDescription);
     return { errCode: 2, errMessage: "No bookingId found in description" };
   }
 
-  console.log("👉 [PayOS Webhook] Nhận diện:", bookingId ? `booking ${bookingId}` : `hoá đơn ${invoiceCodeId}`);
+  logger.info("👉 [PayOS Webhook] Nhận diện:", bookingId ? `booking ${bookingId}` : `hoá đơn ${invoiceCodeId}`);
 
   const amount = verifiedData.amount || webhookBody.amount || (webhookBody.data && webhookBody.data.amount) || 0;
   const transactionDateTime = verifiedData.transactionDateTime || new Date().toISOString();
@@ -1208,7 +1209,7 @@ let handlePayOSWebhook = async (webhookBody, io) => {
   const res = await updateBookingPaymentStatus(bookingId, amount, transactionDateTime, io, gatewayRefOf(verifiedData), { invoiceId: invoiceCodeId });
 
   if (res.status === "ok" || res.status === "duplicate") {
-    console.log("✅ [PayOS Webhook] Thanh toán TRANSFER_QR cho booking:", bookingId, `(${res.status})`);
+    logger.info("✅ [PayOS Webhook] Thanh toán TRANSFER_QR cho booking:", bookingId, `(${res.status})`);
     return {
       error: 0,
       errCode: 0,
@@ -1219,7 +1220,7 @@ let handlePayOSWebhook = async (webhookBody, io) => {
       message: "Success",
     };
   }
-  console.warn("⚠️ [PayOS Webhook] Không xử lý được booking:", bookingId, res.status);
+  logger.warn("⚠️ [PayOS Webhook] Không xử lý được booking:", bookingId, res.status);
   if (res.status === "not_found") return { errCode: 3, errMessage: "Booking not found" };
   return { errCode: 5, errMessage: REASON_MESSAGES[res.status](bookingId || `INV${invoiceCodeId}`) };
 };

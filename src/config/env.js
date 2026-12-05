@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 require("dotenv").config();
 
 const REQUIRED = [
@@ -30,7 +31,7 @@ const validateEnv = () => {
     throw new Error(`${weak.join(", ")} phải dài tối thiểu 32 ký tự khi chạy production`);
   }
   if (weak.length) {
-    console.warn(`⚠️ ${weak.join(", ")} ngắn hơn 32 ký tự – chỉ chấp nhận ở môi trường dev.`);
+    logger.warn(`⚠️ ${weak.join(", ")} ngắn hơn 32 ký tự – chỉ chấp nhận ở môi trường dev.`);
   }
 };
 

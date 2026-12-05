@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 require("dotenv").config();
 import nodemailer from "nodemailer";
 
@@ -23,9 +24,9 @@ let sendSimpleEmailDirect = async (dataSend) => {
       subject: "Thông tin đặt lịch khám bệnh", // Subject line
       html: getBodyHTMLEmail(dataSend),
     });
-    console.log("✅ Gửi email xác nhận thành công:", info.messageId);
+    logger.info("✅ Gửi email xác nhận thành công:", info.messageId);
   } catch (error) {
-    console.error("❌ Gửi email xác nhận thất bại:", error);
+    logger.error("❌ Gửi email xác nhận thất bại:", error);
     throw error;
   }
 };
@@ -178,13 +179,13 @@ let sendAttachmentDirect = async (dataSend) => {
         },
       ],
     });
-    console.log("✅ Gửi email đơn thuốc kèm hóa đơn thành công:", info.messageId);
+    logger.info("✅ Gửi email đơn thuốc kèm hóa đơn thành công:", info.messageId);
     return {
       errCode: 0,
       errMessage: "Send remedy success!",
     };
   } catch (error) {
-    console.error("❌ Gửi email đơn thuốc thất bại:", error);
+    logger.error("❌ Gửi email đơn thuốc thất bại:", error);
     throw error;
   }
 };
@@ -210,9 +211,9 @@ let sendEmailPaymentSuccessDirect = async (dataSend) => {
       subject: "Thông báo: Giao dịch thanh toán thành công!",
       html: getBodyHTMLEmailPayment(dataSend),
     });
-    console.log("✅ Gửi email thanh toán thành công:", info.messageId);
+    logger.info("✅ Gửi email thanh toán thành công:", info.messageId);
   } catch (error) {
-    console.error("❌ Gửi email thanh toán thất bại:", error);
+    logger.error("❌ Gửi email thanh toán thất bại:", error);
     throw error;
   }
 };

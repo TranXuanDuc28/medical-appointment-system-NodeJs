@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const triageService = require("../services/ai/triageService");
 const aiPredictions = require("../services/ai/aiPredictions");
 const { getClient, AiRequestError } = require("../services/ai/aiClient");
@@ -13,7 +14,7 @@ const triage = async (req, res) => {
     return res.status(200).json({ errCode: 0, errMessage: "OK", data });
   } catch (e) {
     if (e instanceof AiRequestError) return res.status(400).json({ errCode: 1, errMessage: String(e.message) });
-    console.error("[AI triage]", e);
+    logger.error("[AI triage]", e);
     return res.status(500).json({ errCode: -1, errMessage: "Lỗi từ server!" });
   }
 };
@@ -38,7 +39,7 @@ const metrics = async (req, res) => {
   try {
     return res.status(200).json({ errCode: 0, errMessage: "OK", data: await aiPredictions.getMetrics({ days: req.query.days }) });
   } catch (e) {
-    console.error("[AI metrics]", e);
+    logger.error("[AI metrics]", e);
     return res.status(500).json({ errCode: -1, errMessage: "Lỗi từ server!" });
   }
 };

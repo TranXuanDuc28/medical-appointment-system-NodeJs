@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 import db from '../models/index';
 import { Op } from 'sequelize';
 import { specialtyInclude, specialtyShape, sendError, jsonText, withNumericRating } from '../utils/apiHelpers';
@@ -33,7 +34,7 @@ let getAllPackages = async (req, res) => {
             data: formattedPackages
         });
     } catch (error) {
-        console.log(error);
+        logger.info(error);
         return res.status(500).json({
             errCode: -1,
             message: 'Error from server',
@@ -67,7 +68,7 @@ let getFeaturedPackages = async (req, res) => {
             data: packages
         });
     } catch (error) {
-        console.log(error);
+        logger.info(error);
         return res.status(500).json({
             errCode: -1,
             message: 'Error from server',
@@ -77,7 +78,7 @@ let getFeaturedPackages = async (req, res) => {
 };
 
 let getPackageById = async (req, res) => {
-    console.log('req.params', req.params);
+    logger.info('req.params', req.params);
     try {
         let id = req.params.id;
         let lang = req.query.lang || 'vi';
@@ -118,7 +119,7 @@ let getPackageById = async (req, res) => {
             data: pkgJson
         });
     } catch (error) {
-        console.log(error);
+        logger.info(error);
         return res.status(500).json({
             errCode: -1,
             message: 'Error from server',
@@ -256,7 +257,7 @@ let searchPackages = async (req, res) => {
             }
         });
     } catch (error) {
-        console.log(error);
+        logger.info(error);
         return res.status(500).json({
             errCode: -1,
             message: 'Error from server',
@@ -486,7 +487,7 @@ let getFilterOptions = async (req, res) => {
             }
         });
     } catch (error) {
-        console.log(error);
+        logger.info(error);
         return res.status(500).json({
             errCode: -1,
             message: 'Error from server',
@@ -650,7 +651,7 @@ let getPackageBookingSlots = async (req, res) => {
             }
         });
     } catch (error) {
-        console.error('Error in getPackageBookingSlots:', error);
+        logger.error('Error in getPackageBookingSlots:', error);
         return res.status(500).json({
             errCode: -1,
             message: 'Error from server',

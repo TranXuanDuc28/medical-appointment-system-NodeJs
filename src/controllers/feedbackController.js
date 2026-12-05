@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const feedback = require("../services/feedbackService");
 const { QueueError } = require("../services/queue/queueRules");
 
@@ -8,7 +9,7 @@ const handle = (fn) => async (req, res) => {
     if (e instanceof QueueError) {
       return res.status(e.status).json({ errCode: e.status === 404 ? 2 : e.status === 403 ? 403 : 1, errMessage: e.message, reason: e.code });
     }
-    console.error("[Feedback]", e);
+    logger.error("[Feedback]", e);
     return res.status(500).json({ errCode: -1, errMessage: "Lỗi từ server!" });
   }
 };

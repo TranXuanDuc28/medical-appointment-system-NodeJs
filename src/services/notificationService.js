@@ -2,6 +2,7 @@
  * Gửi thông báo cho người dùng: ghi bảng notifications (INAPP) rồi đẩy FCM tới mọi thiết bị.
  * dedupeKey UNIQUE => cùng một sự kiện chỉ gửi đúng 1 lần dù scheduler quét lặp hoặc job retry.
  */
+const logger = require("../utils/logger");
 const { Op } = require("sequelize");
 const db = require("../models/index");
 const deviceTokens = require("./deviceTokenService");
@@ -28,7 +29,7 @@ const notify = async ({ userId, type, title, body, payload = null, dedupeKey = n
         tokens.map((t) => Promise.resolve(sendPushNotification(t, title, body, { type, ...(payload || {}) })).catch(() => {}))
       );
     } catch (e) {
-      console.error("[Notify] đẩy push lỗi:", e.message); // thông báo INAPP đã lưu, push lỗi không làm hỏng luồng
+      logger.error("[Notify] đẩy push lỗi:", e.message); // thông báo INAPP đã lưu, push lỗi không làm hỏng luồng
     }
   }
   await row.update({ sentAt: new Date() });

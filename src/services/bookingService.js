@@ -12,6 +12,7 @@
  *
  * Giao diện với phần còn lại của hệ thống vẫn dùng "date" là chuỗi ms (API cũ); bên trong dùng workDate (DATE).
  */
+const logger = require("../utils/logger");
 const crypto = require("crypto");
 const { Op } = require("sequelize");
 const db = require("../models/index");
@@ -387,7 +388,7 @@ const rescheduleBookingById = async (bookingId, { actor, date, timeType } = {}) 
         dedupeKey: `resched:${booking.id}:${count}`,
       });
     } catch (e) {
-      console.error("[Booking] gửi thông báo dời lịch lỗi:", e.message);
+      logger.error("[Booking] gửi thông báo dời lịch lỗi:", e.message);
     }
     return {
       errCode: 0, errMessage: "Dời lịch hẹn thành công!", rescheduleCount: count, maxReschedules: MAX_RESCHEDULES,
@@ -431,7 +432,7 @@ const releaseExpiredHolds = async () => {
       const r = await cancelBookingById(b.id, { force: true, reason: "HOLD_EXPIRED" });
       if (r.errCode === 0) released++;
     } catch (e) {
-      console.error("[Booking] Lỗi nhả slot hết hạn", b.id, e.message);
+      logger.error("[Booking] Lỗi nhả slot hết hạn", b.id, e.message);
     }
   }
   return released;
@@ -441,7 +442,7 @@ let sweeperTimer = null;
 const startHoldSweeper = (intervalMs = 60 * 1000) => {
   if (sweeperTimer) return;
   sweeperTimer = setInterval(() => {
-    releaseExpiredHolds().catch((e) => console.error("[Booking] sweeper error:", e.message));
+    releaseExpiredHolds().catch((e) => logger.error("[Booking] sweeper error:", e.message));
   }, intervalMs);
   sweeperTimer.unref();
 };
