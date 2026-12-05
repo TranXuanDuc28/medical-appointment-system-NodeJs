@@ -75,7 +75,19 @@ let postCancelAppointment = async (req, res) => {
     return res.status(500).json({ errCode: -1, errMessage: "Lỗi từ server!" });
   }
 };
+/** POST /api/reschedule-appointment {bookingId, date, timeType} – dời lịch sang khung giờ khác của cùng bác sĩ */
+let postRescheduleAppointment = async (req, res) => {
+  try {
+    const b = req.body || {};
+    const message = await patientServices.rescheduleAppointment(b.bookingId, { date: b.date, timeType: b.timeType }, req.user);
+    return res.status(message.errCode === 403 ? 403 : 200).json(message);
+  } catch (error) {
+    console.error("Error rescheduling appointment:", error);
+    return res.status(500).json({ errCode: -1, errMessage: "Lỗi từ server!" });
+  }
+};
 module.exports = {
+  postRescheduleAppointment: postRescheduleAppointment,
   postCancelAppointment: postCancelAppointment,
   postBookAppointment: postBookAppointment,
   postVerifyBookAppointment: postVerifyBookAppointment,
