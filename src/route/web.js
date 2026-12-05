@@ -16,6 +16,7 @@ import { cacheMiddleware, invalidateCache } from "../utils/redis";
 import rbacController from "../controllers/rbacController";
 import settingsController from "../controllers/settingsController";
 import queueController from "../controllers/queueController";
+import feedbackController from "../controllers/feedbackController";
 import aiController from "../controllers/aiController";
 import notificationController from "../controllers/notificationController";
 import { selfOrPermission, doctorSelf } from "../middleware/ownership";
@@ -104,6 +105,9 @@ let initWebRoutes = (app) => {
   router.post("/api/billing/invoices/:id/pay", queueController.payInvoice);
   router.get("/api/queue/stats", queueController.stats);
   router.get("/api/queue/eta-accuracy", queueController.etaAccuracyReport);
+  router.post("/api/feedback", feedbackController.submit);
+  router.get("/api/feedback/pending", feedbackController.pending);
+  router.get("/api/feedback/summary", feedbackController.summary);
   router.post("/api/queue/doctor/call-next", queueController.callNext);
   router.get("/api/queue/doctor/board", queueController.doctorBoard);
   router.post("/api/queue/tickets/:id/call", queueController.call);

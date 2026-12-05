@@ -90,6 +90,9 @@ module.exports = {
     ["POST", "/api/billing/invoices/:id/pay", [P.PAYMENT_CONFIRM]],
     ["GET", "/api/queue/stats", [P.ANALYTICS_READ, P.QUEUE_REBALANCE]],
     ["GET", "/api/queue/eta-accuracy", [P.ANALYTICS_READ, P.AI_METRICS_READ]],
+    ["POST", "/api/feedback", AUTH], // chỉ chủ lịch hẹn của lượt khám đã xong (kiểm tra trong service)
+    ["GET", "/api/feedback/pending", AUTH],
+    ["GET", "/api/feedback/summary", [P.ANALYTICS_READ]],
     ["POST", "/api/queue/doctor/call-next", [P.QUEUE_CALL]],
     ["GET", "/api/queue/doctor/board", [P.QUEUE_CALL]],
     ["POST", "/api/queue/tickets/:id/call", [P.QUEUE_CALL]],
