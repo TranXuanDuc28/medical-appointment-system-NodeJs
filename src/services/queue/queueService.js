@@ -319,6 +319,7 @@ const runOnce = async (fn, { event }) => {
     runInBackground("ai-initial", () => etaDetail(ticket.id).then((e) => e && aiPredictions.recordInitial(e)));
   } else if (event === EVENT.FINISH) {
     runInBackground("ai-actual", () => aiPredictions.recordActual(ticket.id));
+    runInBackground("feedback-invite", () => require("../feedbackService").inviteAfterVisit(ticket.id)); // mời người đặt lịch đánh giá
   }
   return getTicket(ticket.id);
 };
@@ -978,6 +979,8 @@ const getTodayBookings = async ({ q, status, actor }) => {
         id: Number(b.id),
         code: b.code || null,
         status: b.status,
+        doctorId: Number(b.doctorId),
+        rescheduleCount: Number(b.rescheduleCount || 0),
         timeType: b.timeType,
         timeLabel: (b.timeTypeDataPatient && b.timeTypeDataPatient.valueVi) || b.timeType,
         slotStart: startByCode.get(b.timeType) || "99:99",
@@ -1007,7 +1010,7 @@ const getTodayBookings = async ({ q, status, actor }) => {
     })
     .sort((a, b) => a.slotStart.localeCompare(b.slotStart) || a.id - b.id);
 
-  return { date: today, bookings: out };
+  return { date: today, bookings: out, maxReschedules: require("../bookingService").MAX_RESCHEDULES };
 };
 
 /** Danh sách vé đã cấp hôm nay cho quầy lễ tân (lọc tuỳ chọn theo source WALK_IN/APPOINTMENT và từ khoá). */

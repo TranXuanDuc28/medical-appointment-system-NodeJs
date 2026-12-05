@@ -310,6 +310,25 @@ const RESCHEDULE_MESSAGES = {
   TOO_LATE: `Chỉ dời được khi còn ít nhất ${RESCHEDULE_MIN_HOURS} giờ trước giờ khám. Nếu không đến được, hãy huỷ lịch và đặt lại.`,
 };
 
+/** Gửi email báo dời lịch cho người đặt lịch. Không làm gì nếu chưa cấu hình gửi thư / đang chạy test / thiếu email. */
+const emailRescheduled = async ({ booking, fromDate, fromTime, toDate, toTime }) => {
+  const { emailEnabled } = require("../utils/rescheduleEmail");
+  if (!emailEnabled()) return { sent: false };
+  const [user, doctor, labels] = await Promise.all([
+    db.User.findOne({ where: { id: booking.bookedByUserId }, attributes: ["email", "firstName", "lastName"], raw: true }),
+    db.User.findOne({ where: { id: booking.doctorId }, attributes: ["firstName", "lastName"], raw: true }),
+    db.AllCode.findAll({ where: { keyMap: [fromTime, toTime] }, attributes: ["keyMap", "valueVi"], raw: true }),
+  ]);
+  if (!user || !user.email) return { sent: false };
+  const label = (code) => (labels.find((l) => l.keyMap === code) || {}).valueVi || code;
+  const dmy = (d) => String(d).slice(0, 10).split("-").reverse().join("/");
+  const name = (u) => `${(u && u.firstName) || ""} ${(u && u.lastName) || ""}`.trim();
+  return require("./emailServices").sendRescheduleEmail({
+    reciverEmail: user.email, patientName: name(user), doctorName: name(doctor), code: booking.code, language: "vi",
+    oldTime: `${label(fromTime)} - ${dmy(fromDate)}`, newTime: `${label(toTime)} - ${dmy(toDate)}`,
+  });
+};
+
 /**
  * Dời lịch hẹn sang khung giờ khác CỦA CÙNG BÁC SĨ (giữ nguyên bác sĩ để đảm bảo liên tục điều trị).
  * Một giao dịch: khoá cả hai slot theo thứ tự cố định (tránh deadlock) rồi kiểm tra chỗ trống.
@@ -390,6 +409,8 @@ const rescheduleBookingById = async (bookingId, { actor, date, timeType } = {}) 
     } catch (e) {
       logger.error("[Booking] gửi thông báo dời lịch lỗi:", e.message);
     }
+    // Email báo dời lịch (best-effort; chỉ khi đã cấu hình gửi thư, không gửi trong test)
+    emailRescheduled({ booking, fromDate, fromTime: oldKey.timeType, toDate: newDate, toTime: newTime }).catch((e) => logger.error("[Booking] gửi email dời lịch lỗi:", e.message));
     return {
       errCode: 0, errMessage: "Dời lịch hẹn thành công!", rescheduleCount: count, maxReschedules: MAX_RESCHEDULES,
       from: apiSlotKey(oldKey), to: apiSlotKey(newKey),
