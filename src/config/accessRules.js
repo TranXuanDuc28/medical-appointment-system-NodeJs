@@ -62,6 +62,7 @@ module.exports = {
     ["POST", "/api/patient-book-appointment", PUBLIC],
     ["POST", "/api/verify-book-appointment", PUBLIC],
     ["POST", "/api/cancel-appointment", CANCEL],
+    ["POST", "/api/reschedule-appointment", [P.BOOKING_CANCEL_OWN, P.BOOKING_CANCEL_ANY]], // chủ lịch hẹn hoặc nhân viên (kiểm tra trong service)
     ["GET", "/api/get-patient-appointments", AUTH], // policy: own / any / treated
     ["GET", "/api/get-patient-history", AUTH], // policy: own / any / treated (+ audit)
 

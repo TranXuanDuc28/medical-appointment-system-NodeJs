@@ -66,7 +66,7 @@ const scanDueReminders = async (now = new Date()) => {
   const to = new Date(now.getTime() + 2 * 24 * HOUR).toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" });
   const bookings = await db.Appointment.findAll({
     where: { status: "CONFIRMED", workDate: { [Op.between]: [from, to] } },
-    attributes: ["id", "code", "bookedByUserId", "doctorId", "workDate", "timeType"],
+    attributes: ["id", "code", "bookedByUserId", "doctorId", "workDate", "timeType", "rescheduleCount"],
     raw: true,
   });
   if (!bookings.length) return { scanned: 0, sent: 0, duplicates: 0 };
@@ -103,7 +103,8 @@ const scanDueReminders = async (now = new Date()) => {
           title: "Nhắc lịch khám bệnh",
           body: `Bạn có lịch khám ${r.label} (${fmtVN(slotAt)})${dn ? ` với bác sĩ ${dn}` : ""}. Mã lịch: ${b.code}.`,
           payload: { bookingId: Number(b.id), code: b.code, slotAt: slotAt.toISOString() },
-          dedupeKey: `remind:${r.kind}:${b.id}`,
+          // Sau khi dời lịch là một giờ khám mới: đổi khoá để vẫn được nhắc (lịch chưa dời giữ nguyên khoá cũ)
+          dedupeKey: `remind:${r.kind}:${b.id}${Number(b.rescheduleCount) > 0 ? `:r${Number(b.rescheduleCount)}` : ""}`,
         });
         if (res.sent) sent++;
         else duplicates++;

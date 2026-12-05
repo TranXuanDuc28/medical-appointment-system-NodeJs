@@ -202,6 +202,7 @@ let initWebRoutes = (app) => {
     patientController.postVerifyBookAppointment
   );
   router.post("/api/cancel-appointment", patientController.postCancelAppointment);
+  router.post("/api/reschedule-appointment", patientController.postRescheduleAppointment);
   // HandBook routes
   router.post("/api/create-new-handbook", (req, res, next) => {
     invalidateCache(["/api/get-handbook", "/api/get-detail-handbook-by-id", "/api/get-related-handbooks"]);

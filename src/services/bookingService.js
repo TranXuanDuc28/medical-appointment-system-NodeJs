@@ -22,6 +22,12 @@ const { STATUS, statusForCancel } = require("../utils/appointmentStatus");
 const ACTIVE_STATUSES = [STATUS.CONFIRMED, STATUS.FULFILLED];
 const CANCELLABLE_STATUSES = [STATUS.HELD, STATUS.CONFIRMED];
 const GENDER_CODES = new Set(["M", "F", "O"]);
+/** Chính sách dời lịch: chỉ dời khi còn ít nhất N giờ trước giờ khám và tối đa M lần (nhân viên có booking:cancel:any không bị giới hạn giờ). */
+const envNum = (key, fallback, min) => { const n = Number(process.env[key]); return process.env[key] !== undefined && process.env[key] !== "" && Number.isFinite(n) && n >= min ? n : fallback; };
+const RESCHEDULE_MIN_HOURS = envNum("RESCHEDULE_MIN_HOURS", 2, 0);
+const MAX_RESCHEDULES = envNum("MAX_RESCHEDULES", 2, 1);
+const ACTIVE_VISIT_STATUSES = ["WAITING", "CALLED", "IN_PROGRESS"];
+const HOUR_MS = 3600 * 1000;
 
 const sha256 = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
 const holdDeadline = () => new Date(Date.now() + HOLD_MINUTES * 60 * 1000);
@@ -246,6 +252,11 @@ const cancelBookingById = async (bookingId, { actor, force = false, reason = nul
       await t.rollback();
       return { errCode: 3, errMessage: "Lịch hẹn ở trạng thái hiện tại không thể huỷ!" };
     }
+    // Đã vào hàng đợi (check-in) thì huỷ lịch sẽ để lại vé đang chờ không còn lịch hẹn: phải huỷ vé trước (hệ thống tự huỷ khi đánh vắng mặt: force)
+    if (!force && (await db.Visit.count({ where: { bookingId: booking.id, status: { [Op.in]: ACTIVE_VISIT_STATUSES } }, transaction: t }))) {
+      await t.rollback();
+      return { errCode: 10, errMessage: "Bạn đã check-in và đang trong hàng đợi. Hãy huỷ vé tại mục 'Vé khám của tôi' hoặc báo nhân viên quầy.", reason: "CHECKED_IN" };
+    }
     const slotKey = { doctorId: booking.doctorId, workDate: booking.workDate, timeType: booking.timeType };
     await lockSlot(slotKey, t);
     await booking.update({ status: statusForCancel(reason), cancelledAt: new Date(), cancelReason: reason }, { transaction: t });
@@ -256,6 +267,135 @@ const cancelBookingById = async (bookingId, { actor, force = false, reason = nul
     try {
       await t.rollback();
     } catch (_) {}
+    throw error;
+  }
+};
+
+/* ------------------------------ DỜI LỊCH ------------------------------ */
+
+/** Giờ bắt đầu của khung giờ (ms) theo giờ Việt Nam; null nếu không biết khung giờ. */
+const slotStartMs = async (workDate, timeType, transaction) => {
+  const ts = await db.TimeSlot.findOne({ where: { code: timeType }, attributes: ["startTime"], raw: true, transaction });
+  if (!ts || !ts.startTime) return null;
+  const ms = new Date(`${String(workDate).slice(0, 10)}T${String(ts.startTime).slice(0, 5)}:00+07:00`).getTime();
+  return Number.isFinite(ms) ? ms : null;
+};
+
+/**
+ * Chính sách huỷ/dời (hàm thuần, dùng cho cả giao diện lẫn kiểm tra phía server).
+ * @param {{status:string, rescheduleCount?:number}} booking
+ * @param {{hasActiveVisit?:boolean, hasVisit?:boolean, startMs?:number|null, nowMs?:number, staff?:boolean}} ctx  staff = có booking:cancel:any (không bị giới hạn giờ)
+ * @returns {{canCancel:boolean, canReschedule:boolean, reason:string|null, rescheduleReason:string|null}}
+ */
+const changePolicy = (booking, { hasActiveVisit = false, hasVisit = false, startMs = null, nowMs = Date.now(), staff = false } = {}) => {
+  const cancelOk = CANCELLABLE_STATUSES.includes(booking.status) && !hasActiveVisit;
+  let reason = null;
+  if (!CANCELLABLE_STATUSES.includes(booking.status)) reason = "NOT_ACTIVE";
+  else if (hasActiveVisit) reason = "CHECKED_IN";
+
+  let rescheduleReason = null;
+  if (booking.status !== STATUS.CONFIRMED) rescheduleReason = booking.status === STATUS.HELD ? "NOT_CONFIRMED" : "NOT_ACTIVE";
+  else if (hasVisit) rescheduleReason = "CHECKED_IN";
+  else if (Number(booking.rescheduleCount || 0) >= MAX_RESCHEDULES) rescheduleReason = "LIMIT_REACHED";
+  else if (!staff && startMs !== null && startMs - nowMs < RESCHEDULE_MIN_HOURS * HOUR_MS) rescheduleReason = "TOO_LATE";
+  return { canCancel: cancelOk, canReschedule: rescheduleReason === null, reason, rescheduleReason };
+};
+
+const RESCHEDULE_MESSAGES = {
+  NOT_CONFIRMED: "Lịch hẹn chưa được xác nhận qua email nên chưa dời được.",
+  NOT_ACTIVE: "Lịch hẹn ở trạng thái hiện tại không thể dời.",
+  CHECKED_IN: "Bạn đã check-in nên không dời lịch được.",
+  LIMIT_REACHED: `Mỗi lịch hẹn chỉ được dời tối đa ${MAX_RESCHEDULES} lần.`,
+  TOO_LATE: `Chỉ dời được khi còn ít nhất ${RESCHEDULE_MIN_HOURS} giờ trước giờ khám. Nếu không đến được, hãy huỷ lịch và đặt lại.`,
+};
+
+/**
+ * Dời lịch hẹn sang khung giờ khác CỦA CÙNG BÁC SĨ (giữ nguyên bác sĩ để đảm bảo liên tục điều trị).
+ * Một giao dịch: khoá cả hai slot theo thứ tự cố định (tránh deadlock) rồi kiểm tra chỗ trống.
+ * errCode: 0 ok | 1 tham số sai | 2 không thấy | 3 sai trạng thái/chính sách | 4 slot đầy | 5 trùng lịch | 6 giờ đã qua | 403 không quyền | 11 khung giờ mới không tồn tại
+ */
+const rescheduleBookingById = async (bookingId, { actor, date, timeType } = {}) => {
+  const newDate = msToDate(date);
+  const newTime = timeType ? String(timeType) : null;
+  if (!bookingId || !newDate || !newTime) return { errCode: 1, errMessage: "Thiếu ngày hoặc khung giờ mới!" };
+  if (newDate < todayDate()) return { errCode: 6, errMessage: "Không thể dời sang ngày đã qua!" };
+
+  const t = await newTransaction();
+  try {
+    const booking = await db.Appointment.findOne({ where: { id: bookingId }, transaction: t, lock: t.LOCK.UPDATE, raw: false });
+    if (!booking) { await t.rollback(); return { errCode: 2, errMessage: "Không tìm thấy lịch hẹn!" }; }
+
+    const perms = (actor && actor.permissions) || new Set();
+    const isOwner = actor && perms.has("booking:cancel:own") && String(booking.bookedByUserId) === String(actor.id);
+    const isStaff = perms.has("booking:cancel:any");
+    if (!isOwner && !isStaff) { await t.rollback(); return { errCode: 403, errMessage: "Bạn không có quyền dời lịch hẹn này!" }; }
+
+    const oldKey = { doctorId: booking.doctorId, workDate: booking.workDate, timeType: booking.timeType };
+    const newKey = { doctorId: booking.doctorId, workDate: newDate, timeType: newTime };
+    if (String(oldKey.workDate).slice(0, 10) === newDate && oldKey.timeType === newTime) {
+      await t.rollback();
+      return { errCode: 1, errMessage: "Khung giờ mới trùng với lịch hiện tại!" };
+    }
+
+    const nowMs = Date.now();
+    const visits = await db.Visit.findAll({ where: { bookingId: booking.id }, attributes: ["status"], raw: true, transaction: t });
+    const oldStart = await slotStartMs(booking.workDate, booking.timeType, t);
+    const policy = changePolicy(booking, { hasVisit: visits.some((v) => v.status !== "CANCELLED"), startMs: oldStart, nowMs, staff: isStaff });
+    if (!policy.canReschedule) {
+      await t.rollback();
+      return { errCode: 3, errMessage: RESCHEDULE_MESSAGES[policy.rescheduleReason], reason: policy.rescheduleReason };
+    }
+
+    const newStart = await slotStartMs(newDate, newTime, t);
+    if (newStart !== null && newStart <= nowMs) { await t.rollback(); return { errCode: 6, errMessage: "Khung giờ mới đã qua, vui lòng chọn giờ khác!" }; }
+
+    // Khoá theo thứ tự (ngày, khung giờ) cố định để hai yêu cầu dời chéo nhau không khoá vòng
+    const ordered = [oldKey, newKey].sort((a, b) => `${String(a.workDate).slice(0, 10)}|${a.timeType}`.localeCompare(`${String(b.workDate).slice(0, 10)}|${b.timeType}`));
+    let newSlot = null;
+    for (const k of ordered) {
+      const row = await lockSlot(k, t);
+      if (k === newKey) newSlot = row;
+    }
+    if (!newSlot) { await t.rollback(); return { errCode: 11, errMessage: "Bác sĩ không có khung giờ này!" }; }
+    if (newSlot.isClosed || (await countOccupied(newKey, t)) >= slotCapacity(newSlot)) {
+      await t.rollback();
+      return { errCode: 4, errMessage: "Khung giờ mới đã hết chỗ, vui lòng chọn giờ khác!" };
+    }
+    const clash = await db.Appointment.findOne({
+      where: { bookedByUserId: booking.bookedByUserId, workDate: newDate, timeType: newTime, id: { [Op.ne]: booking.id }, ...activeWhere() },
+      transaction: t,
+    });
+    if (clash) { await t.rollback(); return { errCode: 5, errMessage: "Bạn đã có lịch khám trong khung giờ mới!" }; }
+
+    const fromDate = String(booking.workDate).slice(0, 10);
+    const count = Number(booking.rescheduleCount || 0) + 1;
+    await booking.update({ workDate: newDate, timeType: newTime, rescheduleCount: count }, { transaction: t });
+    await db.AppointmentReschedule.create(
+      { appointmentId: booking.id, fromDate, fromTime: oldKey.timeType, toDate: newDate, toTime: newTime, byUserId: actor ? actor.id : null },
+      { transaction: t }
+    );
+    await t.commit();
+    await clearScheduleCache();
+
+    // Thông báo trong ứng dụng cho người đặt lịch (best-effort: lỗi gửi không làm hỏng việc dời)
+    try {
+      const { notify } = require("./notificationService");
+      await notify({
+        userId: booking.bookedByUserId, type: "APPT_RESCHEDULED", title: "Lịch khám đã được dời",
+        body: `Lịch ${booking.code} đã chuyển sang ${newDate.split("-").reverse().join("/")} (${newTime}).`,
+        payload: { bookingId: Number(booking.id), code: booking.code, date: newDate, timeType: newTime },
+        dedupeKey: `resched:${booking.id}:${count}`,
+      });
+    } catch (e) {
+      console.error("[Booking] gửi thông báo dời lịch lỗi:", e.message);
+    }
+    return {
+      errCode: 0, errMessage: "Dời lịch hẹn thành công!", rescheduleCount: count, maxReschedules: MAX_RESCHEDULES,
+      from: apiSlotKey(oldKey), to: apiSlotKey(newKey),
+    };
+  } catch (error) {
+    try { await t.rollback(); } catch (_) {}
+    if (error && error.original && error.original.code === "ER_DUP_ENTRY") return { errCode: 5, errMessage: "Bạn đã có lịch khám trong khung giờ mới!" };
     throw error;
   }
 };
@@ -310,6 +450,11 @@ module.exports = {
   HOLD_MINUTES,
   createBooking,
   cancelBookingById,
+  rescheduleBookingById,
+  changePolicy,
+  slotStartMs,
+  RESCHEDULE_MIN_HOURS,
+  MAX_RESCHEDULES,
   verifyBooking,
   releaseExpiredHolds,
   startHoldSweeper,

@@ -57,6 +57,7 @@
     "db:check-models": "node scripts/check-models.js",
     "smoke:e2e": "node scripts/e2e-smoke.js",
     "smoke:doctor": "babel-node scripts/smoke-doctor.js",
+    "smoke:reschedule": "node scripts/smoke-reschedule.js",
     "smoke:content": "babel-node scripts/smoke-content.js",
     "smoke:misc": "babel-node scripts/smoke-misc.js",
     "smoke:queue": "node scripts/e2e-queue.js",
