@@ -1,0 +1,38 @@
+# CI backend: lint + test thuần (không cần MySQL) mỗi khi có PR/push vào main.
+# Test trên MySQL thật (RUN_DB_TESTS=1: hàng đợi, đồng thời, phân quyền...) chạy tay trước khi merge:  RUN_DB_TESTS=1 npm test
+name: CI (backend)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Giá trị giả: chỉ để ứng dụng qua được bước kiểm tra biến môi trường; test thuần không kết nối DB
+      PUPPETEER_SKIP_DOWNLOAD: "true"
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USERNAME: ci
+      DB_PASSWORD: ci
+      DB_DIALECT: mysql
+      DB_DATABASE_NAME: ci
+      JWT_SECRET: ci-secret-ci-secret-ci-secret-0001
+      JWT_REFRESH_SECRET: ci-refresh-ci-refresh-ci-refresh-02
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Cài thư viện
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Biên dịch (Babel)
+        run: npm run build-src
+      - name: Kiểm thử thuần (bỏ qua test cần MySQL)
+        run: npm test
