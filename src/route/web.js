@@ -103,6 +103,7 @@ let initWebRoutes = (app) => {
   router.get("/api/billing/invoices", queueController.invoices);
   router.post("/api/billing/invoices/:id/pay", queueController.payInvoice);
   router.get("/api/queue/stats", queueController.stats);
+  router.get("/api/queue/eta-accuracy", queueController.etaAccuracyReport);
   router.post("/api/queue/doctor/call-next", queueController.callNext);
   router.get("/api/queue/doctor/board", queueController.doctorBoard);
   router.post("/api/queue/tickets/:id/call", queueController.call);

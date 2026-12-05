@@ -1,5 +1,6 @@
 const queue = require("../services/queue/queueService");
 const analytics = require("../services/queue/queueAnalytics");
+const etaAccuracy = require("../services/ai/etaAccuracy");
 const audit = require("../services/auditService");
 const { QueueError } = require("../services/queue/queueRules");
 const billing = require("../services/queue/queueBilling");
@@ -55,6 +56,8 @@ const heatmap = handle(async (req) =>
   analytics.getHeatmap({ date: req.query.date }));
 const stats = handle(async (req) =>
   analytics.getStats({ from: req.query.from, to: req.query.to }));
+const etaAccuracyReport = handle(async (req) =>
+  etaAccuracy.getEtaAccuracy({ from: req.query.from, to: req.query.to }));
 const callNext = handle(async (req) => queue.callNext({ doctorId: (req.body || {}).doctorId, actor: actorOf(req) }));
 const call = handle(async (req) => queue.callTicket({ ticketId: idOf(req), actor: actorOf(req) }));
 const start = handle(async (req) => queue.startTicket({ ticketId: idOf(req), actor: actorOf(req) }));
@@ -154,6 +157,6 @@ const updateRoom = handle(async (req) => queue.updateRoom(idOf(req), req.body ||
 const assignRoom = handle(async (req) => queue.assignRoom(req.body || {}, actorOf(req)));
 
 module.exports = {
-  checkIn, todayBookings, todayTickets, walkIn, searchPatients, suggestWalkIn, heatmap, stats, callNext, call, start, finish, noShow, transfer, postpone, cancel, emergency,
+  checkIn, todayBookings, todayTickets, walkIn, searchPatients, suggestWalkIn, heatmap, stats, etaAccuracyReport, callNext, call, start, finish, noShow, transfer, postpone, cancel, emergency,
   doctorBoard, triageList, walkInBills, invoices, payInvoice, billWalkIn, myTickets, roomDisplay, tts, listRooms, createRoom, updateRoom, assignRoom,
 };
