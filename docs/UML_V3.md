@@ -1,6 +1,6 @@
 # UML hệ thống v3 (Mermaid)
 
-> Phản ánh **mã nguồn sau pha 6a** (02/12/2026). Sơ đồ lớp/quan hệ dữ liệu xem `CSDL_V3.md` (sinh tự động); lý do thiết kế xem `THIET_KE_V3.md`. Các khối `mermaid` hiển thị trực tiếp trên GitHub, VS Code (có plugin) hoặc dán vào mermaid.live để xuất ảnh.
+> Phản ánh **mã nguồn sau pha 7** (06/12/2026: có huỷ/dời lịch, đánh giá sau khám, độ chính xác ETA). Sơ đồ lớp/quan hệ dữ liệu xem `CSDL_V3.md` (sinh tự động); lý do thiết kế xem `THIET_KE_V3.md`. Các khối `mermaid` hiển thị trực tiếp trên GitHub, VS Code (có plugin) hoặc dán vào mermaid.live để xuất ảnh.
 
 ## 1. Tác nhân và ca sử dụng
 
@@ -28,13 +28,15 @@ flowchart LR
     U11(Xem bản đồ nhiệt, thống kê, nhật ký)
     U12(Hiển thị số đang gọi)
     U13(Dự đoán thời lượng khám)
+    U14(Dời lịch hẹn, đánh giá sau khám)
+    U15(Xem độ chính xác ETA, điểm đánh giá)
   end
 
-  BN --- U1 & U2 & U3 & U4
-  LT --- U3 & U5 & U6 & U11
+  BN --- U1 & U2 & U3 & U4 & U14
+  LT --- U3 & U5 & U6 & U11 & U14
   BS --- U7 & U6
   TN --- U8
-  AD --- U9 & U10 & U11
+  AD --- U9 & U10 & U11 & U15
   TV --- U12
   U4 -. dùng .-> U13
   U13 --- AI
@@ -201,6 +203,82 @@ sequenceDiagram
     S-->>FE: 400, không ghi gì
   end
 ```
+
+### 3.5 Huỷ và dời lịch hẹn
+
+```mermaid
+sequenceDiagram
+  actor BN as Bệnh nhân
+  participant FE as Lịch sử lịch hẹn
+  participant API as bookingService
+  participant DB as MySQL
+  participant N as notificationService
+  participant Mail as Email
+
+  BN->>FE: Dời lịch, chọn ngày + khung giờ (cùng bác sĩ)
+  FE->>API: POST /api/reschedule-appointment
+  API->>DB: BEGIN; khoá hàng lịch hẹn (FOR UPDATE)
+  API->>API: changePolicy: CONFIRMED, chưa check-in, < 2 lần, còn >= 2 giờ
+  alt vi phạm chính sách
+    API-->>FE: 409 (CHECKED_IN / LIMIT_REACHED / TOO_LATE / NOT_CONFIRMED)
+  else hợp lệ
+    API->>DB: khoá hai slot theo thứ tự (ngày, khung giờ) cố định
+    API->>DB: kiểm tra slot mới còn chỗ, chưa qua, không trùng lịch khác
+    alt slot mới không dùng được
+      API-->>FE: từ chối, giữ nguyên lịch cũ
+    else dùng được
+      API->>DB: UPDATE appointments (giờ mới, reschedule_count + 1) + INSERT appointment_reschedules; COMMIT
+      API->>N: thông báo APPT_RESCHEDULED (dedupeKey theo số lần dời)
+      API->>Mail: email báo dời lịch (nếu đã cấu hình gửi thư)
+      API-->>FE: thành công
+    end
+  end
+```
+
+Huỷ lịch (`POST /api/cancel-appointment`) dùng cùng cơ chế khoá slot; **lịch đã có vé đang chờ/gọi/khám bị chặn** (`CHECKED_IN`) để không sinh vé mồ côi — người bệnh huỷ vé trong "Vé khám của tôi". Nhắc hẹn đổi khoá chống gửi trùng theo `reschedule_count` nên vẫn nhắc đúng theo giờ mới.
+
+### 3.6 Đánh giá sau khám
+
+```mermaid
+sequenceDiagram
+  actor BS as Bác sĩ
+  actor BN as Bệnh nhân (người đặt lịch)
+  participant Q as queueService
+  participant F as feedbackService
+  participant DB as MySQL
+  participant N as notificationService
+  actor AD as Quản trị / điều phối
+
+  BS->>Q: kết thúc khám (COMPLETED)
+  Q-->>F: việc nền: inviteAfterVisit(visitId)
+  F->>DB: lượt khám có người đặt lịch và chưa có đánh giá?
+  F->>N: thông báo FEEDBACK_INVITE (dedupeKey theo lượt khám)
+  BN->>F: POST /api/feedback (điểm 1-5, góp ý)
+  F->>DB: kiểm tra chủ lịch hẹn + trạng thái COMPLETED; INSERT visit_feedback (UNIQUE theo lượt khám)
+  AD->>F: GET /api/feedback/summary (analytics:read)
+  F->>DB: gom theo ngày, bác sĩ, thời gian chờ thực tế
+  F-->>AD: điểm TB, phân bố, tỉ lệ phản hồi, góp ý
+```
+
+Bệnh nhân vãng lai không có tài khoản nên không có đánh giá; mỗi lượt khám tối đa một đánh giá (UNIQUE `visit_id`), không sửa sau khi gửi.
+
+### 3.7 Độ chính xác ETA
+
+```mermaid
+sequenceDiagram
+  participant Q as queueService
+  participant DB as MySQL
+  actor AD as Quản trị / điều phối
+  participant E as etaAccuracy
+
+  Q->>DB: vào hàng: ghi ai_predictions (ETA, baseline TB lịch sử, mốc 15'/người, số người đứng trước)
+  Q->>DB: khám xong: điền thời gian chờ thực tế (bắt đầu khám - vào hàng)
+  AD->>E: GET /api/queue/eta-accuracy (analytics:read hoặc ai-metrics:read)
+  E->>DB: lấy các ca có đủ ETA lẫn thời gian chờ thực tế
+  E-->>AD: MAE, độ lệch, % lệch <= 5'/10', phân bố sai số, theo ngày / nguồn / số người trước / bác sĩ
+```
+
+Dòng do `scripts/seed-sim-metrics.js` sinh (đánh dấu `features.simulated`) được đếm riêng và màn hình cảnh báo; không dùng làm số đo mô hình.
 
 ## 4. Triển khai
 
