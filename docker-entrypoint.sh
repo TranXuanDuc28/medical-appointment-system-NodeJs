@@ -5,7 +5,7 @@ export V2_DB_NAME="${V2_DB_NAME:-$DB_DATABASE_NAME}"
 
 echo "[entrypoint] Đợi MySQL ${DB_HOST}:${DB_PORT:-3306} ..."
 i=0
-until node -e 'const m=require("mysql2");const c=m.createConnection({host:process.env.DB_HOST,port:process.env.DB_PORT||3306,user:process.env.DB_USERNAME,password:process.env.DB_PASSWORD,database:process.env.DB_DATABASE_NAME});c.connect(e=>{c.destroy();process.exit(e?1:0)})' 2>/dev/null; do
+until node -e 'const m=require("mysql2");const c=m.createConnection({host:process.env.DB_HOST,port:process.env.DB_PORT||3306,user:process.env.DB_USERNAME,password:process.env.DB_PASSWORD,database:process.env.DB_DATABASE_NAME,allowPublicKeyRetrieval:process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL==="true"});c.connect(e=>{c.destroy();process.exit(e?1:0)})' 2>/dev/null; do
   i=$((i+1))
   if [ "$i" -gt 60 ]; then echo "[entrypoint] MySQL không sẵn sàng sau 120s"; exit 1; fi
   sleep 2
