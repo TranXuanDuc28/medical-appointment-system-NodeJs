@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const handbookService = require("../services/handbookServices");
 
 let createHandBook = async (req, res) => {
@@ -17,7 +18,7 @@ let getAllHandBook = async (req, res) => {
     let infor = await handbookService.getAllHandBook(req.query.lang);
     return res.status(200).json(infor);
   } catch (e) {
-    console.log(e);
+    logger.info(e);
     return res.status(500).json({
       errCode: -1,
       errMessage: "Error from the server",
@@ -39,7 +40,7 @@ let getDetailHandBookById = async (req, res) => {
     }
     return res.status(200).json(infor);
   } catch (e) {
-    console.log(e);
+    logger.info(e);
     return res.status(500).json({
       errCode: -1,
       errMessage: "Error from the server",
@@ -64,7 +65,7 @@ let getRelatedHandBooks = async (req, res) => {
     );
     return res.status(200).json(infor);
   } catch (e) {
-    console.log(e);
+    logger.info(e);
     return res.status(500).json({
       errCode: -1,
       errMessage: "Error from the server",

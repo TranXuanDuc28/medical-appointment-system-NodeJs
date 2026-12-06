@@ -16,6 +16,7 @@ import { cacheMiddleware, invalidateCache } from "../utils/redis";
 import rbacController from "../controllers/rbacController";
 import settingsController from "../controllers/settingsController";
 import queueController from "../controllers/queueController";
+import feedbackController from "../controllers/feedbackController";
 import aiController from "../controllers/aiController";
 import notificationController from "../controllers/notificationController";
 import { selfOrPermission, doctorSelf } from "../middleware/ownership";
@@ -92,6 +93,8 @@ let initWebRoutes = (app) => {
   router.post("/api/notifications/:id/read", notificationController.markRead);
   // Hàng đợi khám bệnh (quyền kiểm bởi accessControl theo accessRules + kiểm tra chủ vé/bác sĩ trong queueService)
   router.post("/api/queue/check-in", queueController.checkIn);
+  router.get("/api/queue/today-bookings", queueController.todayBookings);
+  router.get("/api/queue/today-tickets", queueController.todayTickets);
   router.post("/api/queue/walk-in", queueController.walkIn);
   router.get("/api/queue/walk-in/suggest", queueController.suggestWalkIn);
   router.get("/api/queue/heatmap", queueController.heatmap);
@@ -101,6 +104,10 @@ let initWebRoutes = (app) => {
   router.get("/api/billing/invoices", queueController.invoices);
   router.post("/api/billing/invoices/:id/pay", queueController.payInvoice);
   router.get("/api/queue/stats", queueController.stats);
+  router.get("/api/queue/eta-accuracy", queueController.etaAccuracyReport);
+  router.post("/api/feedback", feedbackController.submit);
+  router.get("/api/feedback/pending", feedbackController.pending);
+  router.get("/api/feedback/summary", feedbackController.summary);
   router.post("/api/queue/doctor/call-next", queueController.callNext);
   router.get("/api/queue/doctor/board", queueController.doctorBoard);
   router.post("/api/queue/tickets/:id/call", queueController.call);
@@ -114,6 +121,7 @@ let initWebRoutes = (app) => {
   router.post("/api/queue/tickets/:id/cancel", queueController.cancel);
   router.get("/api/queue/my-tickets", queueController.myTickets);
   router.get("/api/queue/rooms/:roomId/display", queueController.roomDisplay);
+  router.get("/api/queue/tts", queueController.tts);
   router.get("/api/queue/rooms", queueController.listRooms);
   router.post("/api/queue/rooms", queueController.createRoom);
   router.put("/api/queue/rooms/:id", queueController.updateRoom);
@@ -194,6 +202,7 @@ let initWebRoutes = (app) => {
     patientController.postVerifyBookAppointment
   );
   router.post("/api/cancel-appointment", patientController.postCancelAppointment);
+  router.post("/api/reschedule-appointment", patientController.postRescheduleAppointment);
   // HandBook routes
   router.post("/api/create-new-handbook", (req, res, next) => {
     invalidateCache(["/api/get-handbook", "/api/get-detail-handbook-by-id", "/api/get-related-handbooks"]);
@@ -253,6 +262,7 @@ let initWebRoutes = (app) => {
   router.post("/api/casso/webhook", doctorController.postConfirmPayment);
   router.post("/api/send-payment", doctorController.sendPayment);
   // router.post("/api/save-msg", chatController.saveMsg);
+  router.get("/api/chat/contacts", chatController.getContacts);
   router.get("/api/get-msg/:receiverId", chatController.getMsg);
   router.post("/api/del-msg/:id", chatController.delMsg);
 

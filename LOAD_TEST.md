@@ -66,6 +66,12 @@ Sau 28/11 đã thêm: tra cứu check-in theo mã vé, danh sách phân loại k
 - Mỗi cấu hình chỉ chạy 1–3 lần; 200 BN/10 phòng dao động rất mạnh nên nên báo **khoảng giá trị**, không báo một con số duy nhất.
 - Chưa đo: nhiều tiến trình server, AI Service bật, mạng thật, chạy kéo dài (như 28/11).
 
+## Điểm yếu đã biết và cách nói khi bảo vệ
+
+- **Điểm yếu:** bão check-in đồng thời (200 người, 10 phòng) có p95 khoảng 2–5,5 s, dao động mạnh giữa các lần đo; với 100 người/5 phòng khoảng 1,4–3,1 s. Nguyên nhân chính: mỗi check-in phải **khoá dòng phòng để cấp số thứ tự không trùng**, nên các check-in cùng phòng xếp hàng tuần tự.
+- **Vì sao chấp nhận:** đây là đánh đổi có chủ đích (đúng trước, nhanh sau): 0 trùng số, 0 lỗi, đúng sức chứa trong mọi lần đo; thao tác quan trọng nhất với người dùng — **gọi số → TV/điện thoại — p95 ≤ 0,5 s**. Bão 200 người cùng giây ở một bệnh viện thật hiếm hơn nhiều so với kịch bản đo.
+- **Hướng cải thiện (chưa làm):** cấp số bằng bộ đếm nguyên tử (Redis `INCR` hoặc bảng đếm cập nhật một câu lệnh) thay vì khoá dòng; tách khoá theo ca; chạy nhiều tiến trình API. Chưa đo: nhiều tiến trình, mạng thật, chạy kéo dài.
+
 ## Ghi chú vận hành
 
 - `LOAD_TEST_DISABLE_RATE_LIMIT=true` tắt **mọi** giới hạn tần suất. Chỉ dùng khi đo trên máy dev, không bật ở môi trường thật.

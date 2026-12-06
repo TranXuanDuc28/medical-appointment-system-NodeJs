@@ -2,6 +2,7 @@
  * Bus sự kiện nội bộ của hàng đợi: queueService phát sau khi COMMIT, socket server lắng nghe và đẩy
  * tới các room (TV, bác sĩ, bệnh nhân). Tách riêng để service không phụ thuộc socket (dễ test).
  */
+const logger = require("./logger");
 const { EventEmitter } = require("events");
 
 const bus = new EventEmitter();
@@ -15,7 +16,7 @@ const emitChanged = (payload) => {
   try {
     bus.emit(CHANGED, payload);
   } catch (e) {
-    console.error("[QueueBus] listener lỗi:", e.message);
+    logger.error("[QueueBus] listener lỗi:", e.message);
   }
 };
 
@@ -24,7 +25,7 @@ const emitNotified = (payload) => {
   try {
     bus.emit(NOTIFIED, payload);
   } catch (e) {
-    console.error("[Bus] listener thông báo lỗi:", e.message);
+    logger.error("[Bus] listener thông báo lỗi:", e.message);
   }
 };
 

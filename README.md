@@ -12,6 +12,9 @@ Tổng quan toàn hệ thống: [README gốc](../README.md). Số liệu ML và
 | Đặt lịch | Khung giờ theo bác sĩ, giữ chỗ có hạn đến khi xác nhận email (`BOOKING_HOLD_MINUTES`), chặn đặt trùng bằng transaction + khoá dòng | `src/services/bookingService.js` |
 | Hàng đợi | Check-in, cấp số thứ tự không trùng, gọi số, bấm giờ, khẩn cấp, dời lượt, vắng mặt, realtime cho bệnh nhân/bác sĩ/TV; ETA; **cân bằng tải vãng lai** (tự chọn bác sĩ chờ ngắn nhất) | [QUEUE_ENGINE.md](QUEUE_ENGINE.md) |
 | Tích hợp AI | Gọi AI Service (FastAPI) theo lô, timeout + ngắt mạch, dự phòng (`ml` → `history` → `default`), ghi dự đoán so với thực tế, gợi ý chuyên khoa | [AI_INTEGRATION.md](AI_INTEGRATION.md) |
+| Huỷ & dời lịch | `POST /api/reschedule-appointment`: dời sang khung giờ khác **của cùng bác sĩ**, tối đa `MAX_RESCHEDULES` (2) lần, còn ≥ `RESCHEDULE_MIN_HOURS` (2) giờ; khoá hai slot theo thứ tự cố định; nhật ký `appointment_reschedules`, thông báo + email. Lịch đã check-in không huỷ/dời được (huỷ vé thay thế) | `src/services/bookingService.js` |
+| Đánh giá sau khám | Mời đánh giá khi khám xong (thông báo `FEEDBACK_INVITE`); `POST /api/feedback` (chỉ người đặt lịch, một lần/lượt khám), `GET /api/feedback/summary` | `src/services/feedbackService.js` |
+| Độ chính xác ETA | `GET /api/queue/eta-accuracy`: ETA đã báo vs thời gian chờ thực tế, so với "TB lịch sử × số người" và "15'/người" | `src/services/ai/etaAccuracy.js` |
 | Nhắc hẹn & thông báo | Nhắc 24h/2h, cảnh báo "còn N người", API đọc thông báo, socket `NOTIFICATION_NEW`, FCM push | [REMINDERS.md](REMINDERS.md) |
 | Bệnh án & thanh toán | Hồ sơ khám (`medical_records`), đơn thuốc PDF gửi email (BullMQ), PayOS / Casso webhook | |
 | Nội dung & khác | Chuyên khoa, phòng khám/cơ sở y tế, gói khám, cẩm nang, câu hỏi khảo sát, chat bác sĩ–bệnh nhân, đa ngôn ngữ vi/en | |
@@ -51,6 +54,9 @@ Thiếu biến bắt buộc thì server **từ chối khởi động** (xem `src
 | `AI_SERVICE_URL` `AI_SERVICE_TOKEN` `AI_TIMEOUT_MS` `AI_CIRCUIT_*` | AI Service. **Để trống `AI_SERVICE_URL` = tắt AI** (ETA dùng trung bình lịch sử) |
 | `REMINDERS_ENABLED` `REMINDER_SCAN_SECONDS` `REMINDER_AHEAD_THRESHOLDS` | Nhắc hẹn |
 | `BOOKING_HOLD_MINUTES` | Thời gian giữ chỗ khi chưa xác nhận email |
+| `MAX_RESCHEDULES` `RESCHEDULE_MIN_HOURS` | Số lần dời lịch tối đa (mặc định 2) và số giờ tối thiểu trước giờ khám để được dời (mặc định 2) |
+| `EMAIL_DISABLED` | `true` = không gửi email dời lịch (email cũng tự tắt khi chạy test hoặc thiếu `EMAIL_APP`) |
+| `LOG_LEVEL` | `silent` \| `error` \| `warn` \| `info` (mặc định) \| `debug` — mức log của `src/utils/logger.js` |
 
 ## Scripts
 
@@ -58,7 +64,8 @@ Thiếu biến bắt buộc thì server **từ chối khởi động** (xem `src
 |---|---|
 | `npm run dev` | Chạy dev (nodemon + babel-node) |
 | `npm run build` / `npm start` | Biên dịch vào `build/` / chạy bản đã biên dịch |
-| `npm test` | Test không cần DB (phân quyền, luật hàng đợi, client AI...) |
+| `npm test` | Test không cần DB (phân quyền, luật hàng đợi, client AI, tính toán ETA/đánh giá...) |
+| `npm run lint` / `lint:fix` | ESLint (`eslint.config.js`): 0 lỗi; cảnh báo còn lại là code cũ |
 | `RUN_DB_TESTS=1 npm test` | Thêm test trên **MySQL thật**: đặt lịch đồng thời, lõi hàng đợi, RBAC, tích hợp AI, cân bằng tải, nhắc hẹn, thông báo. Chạy tuần tự; tạo dữ liệu tạm rồi tự dọn |
 | `npm run demo:reset -- --yes` | **Đặt lại dữ liệu demo về trạng thái sạch** (không có `--yes` chỉ in kế hoạch): xoá vé hàng đợi và hoá đơn vãng lai của hôm nay, xoá lịch hẹn hôm nay của `benhnhan1/2@demo.local` rồi tạo lại đúng khung giờ của ca hiện tại, dọn dữ liệu rác do test (`qtest-*`, `aitest-*`, phòng `QT*`/`AI*`/`QS*`/`QB*`). Không đụng tài khoản, bác sĩ, lịch hẹn của người khác và các ngày khác. Trong Docker: `docker compose exec api node scripts/demo-reset.js --yes`. Dùng trước buổi trình diễn và trước khi chạy E2E |
 | `npm run db:backup` / `node scripts/db-backup.js --restore <file> --into <db>` | Sao lưu và khôi phục CSDL của stack Docker (mặc định lưu ra `../backups`, ngoài repo). Khôi phục vào CSDL đang dùng cần `--yes`. **Chạy trước mỗi pha thiết kế lại v3** (xem `docs/THIET_KE_V3.md`) |
@@ -69,6 +76,9 @@ Thiếu biến bắt buộc thì server **từ chối khởi động** (xem `src
 | `npm run db:migrate` / `db:migrate:undo` / `db:seed` / `db:reset` | Quản lý schema (`db:reset` **xoá và dựng lại DB**) |
 | `npm run db:import-v1` | Chuyển dữ liệu từ DB v1 cũ sang v2 |
 | `npm run smoke:queue` · `smoke:ai` · `smoke:e2e` | Chạy thử đầu-cuối trên server đang chạy (hàng đợi / AI thật / luồng chính) |
+| `npm run smoke:reschedule` | Dời/huỷ lịch qua router thật (đủ xác thực + phân quyền), tự dọn dữ liệu |
+| `npm run smoke:pdf` | Xuất PDF đơn thuốc thật (puppeteer) + nạp nodemailer; chạy sau mỗi lần nâng hai thư viện này |
+| `npm run seed:sim-metrics` | Sinh ETA + đánh giá **MÔ PHỎNG** (có nhãn, `--yes` để ghi, `--purge --yes` để xoá) cho màn hình demo; cần `seed-history` trước. **Không dùng làm số liệu thật** |
 
 > Test DB dùng đúng CSDL trong `.env`. Nên trỏ tới DB thử nghiệm, không phải DB đang có dữ liệu thật. Nếu một lần chạy bị ngắt giữa chừng có thể còn dữ liệu tạm mồ côi (email `qtest-*`, `aitest-*`, `ntest-*`, `rmtest-*`; phòng `QT*`/`AI*`/`QB*`) làm test sau hỏng — cần xoá tay.
 
@@ -118,6 +128,7 @@ tests/             node:test
 
 ## Hạn chế đã biết
 
-- **`Dockerfile` đã lỗi thời** (Node 14, kiểu BookingCare); chưa có docker compose. Chạy bằng `npm run dev` / `npm start`.
-- Chưa có chuyển vé giữa các phòng khi quá tải; chưa có email/SMS nhắc hẹn (mới có thông báo trong ứng dụng + push).
+- Dùng Docker qua `docker-compose.yml` ở repo cha (Node 22, Alpine). Xuất PDF đơn thuốc **trong container chưa được kiểm chứng** (Chromium của puppeteer thường cần thư viện hệ thống mà ảnh Alpine không có); trên máy dev đã kiểm bằng `npm run smoke:pdf`.
+- Chưa có SMS (nhắc hẹn qua thông báo trong ứng dụng + push; email cho xác nhận lịch, dời lịch, đơn thuốc, thanh toán). Dời lịch chưa cho đổi bác sĩ.
+- Bão check-in đồng thời p95 vài giây (khoá phòng để số thứ tự không trùng): xem `LOAD_TEST.md`.
 - Ước tính thời gian khám của mô hình ML hiện huấn luyện trên dữ liệu mô phỏng; xem tài liệu AI để biết cách tái huấn luyện bằng log thật.

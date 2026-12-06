@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const { verifyToken } = require("./JWTaction");
 const { RULES, PUBLIC, AUTH } = require("../config/accessRules");
 const authContext = require("../services/authContext");
@@ -63,7 +64,7 @@ const accessControl = async (req, res, next) => {
   try {
     user = await authenticate(req);
   } catch (e) {
-    console.error("[Auth] Lỗi xác thực:", e.message);
+    logger.error("[Auth] Lỗi xác thực:", e.message);
     if (rule.access === PUBLIC) return next();
     return res.status(503).json({ errCode: -1, errMessage: "Dịch vụ xác thực tạm thời không khả dụng" });
   }

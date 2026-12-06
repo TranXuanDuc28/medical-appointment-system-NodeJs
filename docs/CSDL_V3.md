@@ -1,8 +1,8 @@
 # Cơ sở dữ liệu v3 (sinh tự động từ schema thật)
 
-> Tệp này do `scripts/gen-schema-doc.js` sinh từ `information_schema` của CSDL `clinic_queue` sau 15 migration (mới nhất: `20261215000000-drop-status-codes.js`). **Đừng sửa tay**; chạy lại script sau mỗi migration. Lý do thiết kế xem `THIET_KE_V3.md`.
+> Tệp này do `scripts/gen-schema-doc.js` sinh từ `information_schema` của CSDL `clinic_queue` sau 17 migration (mới nhất: `20261217000000-reschedule.js`). **Đừng sửa tay**; chạy lại script sau mỗi migration. Lý do thiết kế xem `THIET_KE_V3.md`.
 
-- Số bảng: **50** (không tính `SequelizeMeta`); khoá ngoại: **67**; ràng buộc CHECK: **31**.
+- Số bảng: **52** (không tính `SequelizeMeta`); khoá ngoại: **72**; ràng buộc CHECK: **34**.
 - Tên cột trong CSDL là snake_case; mã nguồn JS giữ tên cũ (ticket, timeType, bookingId…) qua ánh xạ `field` của Sequelize.
 
 ## 1. Sơ đồ quan hệ (ER) — mọi khoá ngoại thật
@@ -31,6 +31,8 @@ erDiagram
 erDiagram
   patients ||--o{ account_patients : "patient_id"
   users ||--o{ account_patients : "user_id"
+  appointments ||--o{ appointment_reschedules : "appointment_id"
+  users |o--o{ appointment_reschedules : "by_user_id"
   users ||--o{ appointment_slots : "doctor_id"
   rooms |o--o{ appointment_slots : "room_id"
   time_slots ||--o{ appointment_slots : "time_code"
@@ -71,6 +73,9 @@ erDiagram
   invoices ||--o{ payments : "invoice_id"
   encounters ||--o{ prescription_items : "encounter_id"
   medicines |o--o{ prescription_items : "medicine_id"
+  users ||--o{ visit_feedback : "doctor_id"
+  users |o--o{ visit_feedback : "user_id"
+  visits ||--o{ visit_feedback : "visit_id"
 ```
 
 ### AI và dự đoán thời gian chờ
@@ -337,6 +342,7 @@ erDiagram
 | `created_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
 | `updated_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
 | `holds_slot` | tinyint | có |  | cột sinh |
+| `reschedule_count` | tinyint unsigned | không | 0 |  |
 
 - FK `booked_by_user_id` → `users(id)` (xoá: RESTRICT)
 - FK `patient_id` → `patients(id)` (xoá: SET NULL)
@@ -344,6 +350,22 @@ erDiagram
 - UNIQUE `uq_appointments_booker_slot` (booked_by_user_id,work_date,time_code,holds_slot)
 - UNIQUE `uq_appointments_code` (code)
 - UNIQUE `uq_appointments_confirm_token` (confirm_token_hash)
+
+#### `appointment_reschedules`
+
+| Cột | Kiểu | Null | Mặc định | Ghi chú |
+|---|---|---|---|---|
+| `id` | bigint unsigned | không |  | PK; tự tăng |
+| `appointment_id` | bigint unsigned | không |  |  |
+| `from_date` | date | không |  |  |
+| `from_time` | varchar(32) | không |  |  |
+| `to_date` | date | không |  |  |
+| `to_time` | varchar(32) | không |  |  |
+| `by_user_id` | bigint unsigned | có |  |  |
+| `created_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
+
+- FK `appointment_id` → `appointments(id)` (xoá: CASCADE)
+- FK `by_user_id` → `users(id)` (xoá: SET NULL)
 
 #### `appointment_slots`
 
@@ -596,6 +618,29 @@ erDiagram
 - FK `invoice_id` → `invoices(id)` (xoá: RESTRICT)
 - UNIQUE `uq_payments_gateway_ref` (gateway_ref)
 - CHECK `chk_payment_tx_amount`: `(`amount` >= 0)`
+
+#### `visit_feedback`
+
+| Cột | Kiểu | Null | Mặc định | Ghi chú |
+|---|---|---|---|---|
+| `id` | bigint unsigned | không |  | PK; tự tăng |
+| `visit_id` | bigint unsigned | không |  |  |
+| `user_id` | bigint unsigned | có |  |  |
+| `doctor_id` | bigint unsigned | không |  |  |
+| `rating` | tinyint unsigned | không |  |  |
+| `wait_rating` | tinyint unsigned | có |  |  |
+| `doctor_rating` | tinyint unsigned | có |  |  |
+| `comment` | varchar(1000) | có |  |  |
+| `created_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
+| `updated_at` | datetime | không | CURRENT_TIMESTAMP | cột sinh |
+
+- FK `doctor_id` → `users(id)` (xoá: CASCADE)
+- FK `user_id` → `users(id)` (xoá: SET NULL)
+- FK `visit_id` → `visits(id)` (xoá: CASCADE)
+- UNIQUE `uq_vf_visit` (visit_id)
+- CHECK `chk_vf_doctor`: `((`doctor_rating` is null) or (`doctor_rating` between 1 and 5))`
+- CHECK `chk_vf_rating`: `(`rating` between 1 and 5)`
+- CHECK `chk_vf_wait`: `((`wait_rating` is null) or (`wait_rating` between 1 and 5))`
 
 ### AI và dự đoán thời gian chờ
 
@@ -1024,3 +1069,5 @@ erDiagram
 - `20261213000000-app-settings.js`
 - `20261214000000-hospital.js`
 - `20261215000000-drop-status-codes.js`
+- `20261216000000-visit-feedback.js`
+- `20261217000000-reschedule.js`

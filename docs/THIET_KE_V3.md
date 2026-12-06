@@ -359,3 +359,14 @@ Pha 6 gốc ghi "xoá `legacy*`, dọn API". Khi xem xét, các tệp `legacy*` 
 - E2E giao diện kiểm màn thu ngân/bác sĩ *mở được, lọc hoạt động, không còn nhãn S5/S6*, nhưng **không có dòng dữ liệu thật hiển thị trên bảng thu ngân** (đã kiểm hình dạng dữ liệu ở E2E API). Hiển thị tiền/hình thức trên từng dòng chưa có test tự động.
 - Tên trường cũ vẫn còn trong hợp đồng API: `patientId` của danh sách lịch hẹn = id **tài khoản đặt lịch** (người được khám là `patientProfileId`), alias `patientData` = tài khoản đặt lịch, `timeTypeDataPatient`… Đổi chúng chạm luồng kê đơn/gửi hoá đơn của bác sĩ nên chưa làm.
 - `scripts/smoke-doctor.js`, `smoke-misc.js`, `legacy-fixture.js` vẫn dùng `statusId` (đã lệch từ trước; xem pha 7).
+
+### Pha 7 — huỷ/dời lịch, đánh giá sau khám, độ chính xác ETA, chất lượng mã (XONG, 06/12)
+
+**Đã làm**
+- **Dời lịch** (`appointment_reschedules`, `appointments.reschedule_count`, migration `20261217`): cùng bác sĩ, ≤ 2 lần, còn ≥ 2 giờ (`MAX_RESCHEDULES`, `RESCHEDULE_MIN_HOURS`), khoá hai slot theo thứ tự cố định, nhật ký + thông báo + email. Lịch đã check-in không huỷ/dời được (sửa lỗi để lại vé mồ côi). Nhắc hẹn đổi khoá chống trùng theo số lần dời.
+- **Đánh giá sau khám** (`visit_feedback`, migration `20261216`): một đánh giá/lượt khám, chỉ người đặt lịch, chỉ khi COMPLETED; thông báo mời đánh giá khi khám xong; tổng hợp theo ngày/bác sĩ/thời gian chờ thực tế.
+- **Độ chính xác ETA** (`GET /api/queue/eta-accuracy`): so ETA đã báo với thời gian chờ thực tế và hai mốc so sánh trên cùng tập ca.
+- **Dữ liệu mô phỏng có dán nhãn** (`scripts/seed-sim-metrics.js`): chỉ gắn vào lượt khám của `seed-history`, đánh dấu `features.simulated` / comment `[mô phỏng]`, màn hình tự cảnh báo, `--purge` xoá sạch.
+- **Chất lượng mã:** logger có mức độ (`LOG_LEVEL`), ESLint, GitHub Actions (backend/frontend/ai-service), `npm audit` phần chạy thật 40 → 9 (0 mức cao/nghiêm trọng; gỡ `node-html-to-image` không dùng, nâng `puppeteer` 26 và `nodemailer` 10 — **sửa lỗi PDF đơn thuốc** do `page.pdf()` đổi sang `Uint8Array`; có `npm run smoke:pdf`).
+
+**Giới hạn thật:** dời lịch chưa cho đổi bác sĩ; đánh giá chỉ cho lịch đặt trước (vãng lai không có tài khoản) và có thiên lệch người trả lời; số liệu độ chính xác ETA thật còn ít; xuất PDF đơn thuốc **trong container Docker chưa được kiểm chứng** (ảnh nền Alpine thường thiếu thư viện cho Chromium của puppeteer; đã kiểm PDF chạy tốt trên máy dev bằng `npm run smoke:pdf`).

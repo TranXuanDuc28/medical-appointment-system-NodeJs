@@ -1,8 +1,18 @@
+const logger = require("../utils/logger");
 const db = require("../models");
 import { Op } from "sequelize";
 
-// Include thông tin người gửi/nhận từ bảng users (schema v2 không còn lưu name/email trong messages).
-const USER_ATTRS = ["id", "lastName", "email", "image"];
+// Include thông tin người gửi/nhận từ bảng users (đủ họ tên, SĐT, địa chỉ, vai trò, ảnh)
+const USER_ATTRS = [
+  "id",
+  "firstName",
+  "lastName",
+  "email",
+  "phoneNumber",
+  "address",
+  "roleId",
+  "image",
+];
 const withUsers = [
   { model: db.User, as: "sender", attributes: USER_ATTRS, paranoid: false, required: false },
   { model: db.User, as: "receiver", attributes: USER_ATTRS, paranoid: false, required: false },
@@ -11,20 +21,41 @@ const withUsers = [
 const imageOf = (u) =>
   u && u.image ? Buffer.from(u.image, "base64").toString("binary") : null;
 
-// Chuẩn hoá về đúng shape cũ: {id,msg,sender:{id,name,email,image},receiver:{...},file_*,createdAt,updatedAt}
-// senderId/receiverId lấy từ chính tin nhắn; name = lastName của user.
+const fullNameOf = (u) => {
+  if (!u) return null;
+  const full = `${u.firstName || ""} ${u.lastName || ""}`.trim();
+  return full || u.email || null;
+};
+
+const toUserSummary = (u) => ({
+  id: u.id,
+  firstName: u.firstName || "",
+  lastName: u.lastName || "",
+  name: fullNameOf(u) || "",
+  email: u.email || "",
+  phoneNumber: u.phoneNumber || "",
+  address: u.address || "",
+  roleId: u.roleId || "",
+  image: imageOf(u),
+});
+
+// Chuẩn hoá về đúng shape: {id,msg,sender:{id,firstName,lastName,name,email,image},receiver:{...},file_*,createdAt,updatedAt}
 const toMessage = (m, senderId, receiverId) => ({
   id: m.id,
   msg: m.body,
   sender: {
     id: senderId,
-    name: m.sender ? m.sender.lastName : null,
+    firstName: m.sender ? m.sender.firstName || "" : "",
+    lastName: m.sender ? m.sender.lastName || "" : "",
+    name: fullNameOf(m.sender),
     email: m.sender ? m.sender.email : null,
     image: imageOf(m.sender),
   },
   receiver: {
     id: receiverId,
-    name: m.receiver ? m.receiver.lastName : null,
+    firstName: m.receiver ? m.receiver.firstName || "" : "",
+    lastName: m.receiver ? m.receiver.lastName || "" : "",
+    name: fullNameOf(m.receiver),
     email: m.receiver ? m.receiver.email : null,
     image: imageOf(m.receiver),
   },
@@ -52,7 +83,6 @@ let saveMsg = (data) => {
           fileType: data.file_type || null,
           fileName: data.file_name || null,
         });
-        // Lấy thông tin người gửi/nhận (1 truy vấn, có ảnh)
         const full = await db.Message.findOne({
           where: { id: savedMsg.id },
           include: withUsers,
@@ -90,7 +120,6 @@ let saveMsg = (data) => {
 let getMsg = (id, userId, offset) => {
   return new Promise(async (resolve, reject) => {
     try {
-      // Kiểm tra tham số đầu vào
       if (!id || !userId) {
         return resolve({
           errCode: 1,
@@ -99,7 +128,6 @@ let getMsg = (id, userId, offset) => {
         });
       }
 
-      // Truy vấn tin nhắn giữa hai người dùng (kèm sender/receiver, không còn N+1)
       let allMsg = await db.Message.findAll({
         where: {
           [Op.or]: [
@@ -112,25 +140,23 @@ let getMsg = (id, userId, offset) => {
           ["createdAt", "DESC"],
           ["id", "DESC"],
         ],
-        limit: 10,
-        offset: offset,
+        limit: 25,
+        offset: offset || 0,
         raw: false,
         nest: true,
       });
 
-      // Chuẩn hóa kết quả trả về, lấy thêm image
       let result = (allMsg || [])
         .reverse()
         .map((m) => toMessage(m, m.senderId, m.receiverId));
 
-      // Trả kết quả, dù rỗng
       resolve({
         errCode: 0,
         errMessage: "Fetched messages successfully",
         data: result,
       });
     } catch (e) {
-      console.error("Error in getMsg:", e);
+      logger.error("Error in getMsg:", e);
       reject({
         errCode: -1,
         errMessage: "Internal server error",
@@ -140,11 +166,159 @@ let getMsg = (id, userId, offset) => {
   });
 };
 
+/**
+ * Danh sách hội thoại gần đây & liên hệ hợp lệ theo vai trò (chuẩn RBAC, không cần quyền user:read:any của Admin).
+ * - conversations: tất cả người đã từng trao đổi tin nhắn, sắp theo tin mới nhất.
+ * - contacts: với Bác sĩ (R2) là các bệnh nhân đã đặt lịch với bác sĩ đó; Admin (R1) là người dùng gần đây; Thu ngân (R4) là bệnh nhân có lịch hẹn.
+ */
+let getChatContacts = async (userId, roleId) => {
+  if (!userId) {
+    return { errCode: 1, errMessage: "Missing userId", data: { conversations: [], contacts: [] } };
+  }
+  const meId = Number(userId);
+
+  // 1. Lấy các tin nhắn gần đây liên quan tới user hiện tại
+  const recentMsgs = await db.Message.findAll({
+    where: {
+      [Op.or]: [{ senderId: meId }, { receiverId: meId }],
+    },
+    attributes: ["id", "senderId", "receiverId", "body", "fileName", "fileType", "createdAt"],
+    order: [
+      ["createdAt", "DESC"],
+      ["id", "DESC"],
+    ],
+    limit: 500,
+    raw: true,
+  });
+
+  const convOrder = [];
+  const lastByPeer = new Map();
+  for (const m of recentMsgs) {
+    const peerId = Number(m.senderId) === meId ? Number(m.receiverId) : Number(m.senderId);
+    if (!peerId || peerId === meId) continue;
+    if (!lastByPeer.has(peerId)) {
+      convOrder.push(peerId);
+      lastByPeer.set(peerId, {
+        lastMessage: m.body || "",
+        lastFileName: m.fileName || null,
+        lastFileType: m.fileType || null,
+        lastMessageAt: m.createdAt,
+        isLastMine: Number(m.senderId) === meId,
+      });
+    }
+  }
+
+  // 2. Lấy danh sách liên hệ phù hợp vai trò
+  let contactIds = [];
+  if (roleId === "R2") {
+    const appts = await db.Appointment.findAll({
+      where: { doctorId: meId },
+      attributes: ["bookedByUserId"],
+      order: [["id", "DESC"]],
+      limit: 200,
+      raw: true,
+    });
+    const seen = new Set();
+    for (const a of appts) {
+      const pid = Number(a.bookedByUserId);
+      if (pid && pid !== meId && !seen.has(pid)) {
+        seen.add(pid);
+        contactIds.push(pid);
+      }
+    }
+  } else if (roleId === "R3") {
+    // Bệnh nhân: danh sách tất cả bác sĩ đang hoạt động để chủ động nhắn tư vấn
+    const doctors = await db.User.findAll({
+      where: { roleId: "R2", id: { [Op.ne]: meId } },
+      attributes: ["id"],
+      order: [["id", "ASC"]],
+      limit: 100,
+      raw: true,
+    });
+    contactIds = doctors.map((d) => Number(d.id));
+  } else if (roleId === "R1") {
+    const users = await db.User.findAll({
+      where: {
+        id: { [Op.ne]: meId },
+        roleId: { [Op.ne]: "R8" },
+      },
+      attributes: ["id"],
+      order: [["id", "DESC"]],
+      limit: 100,
+      raw: true,
+    });
+    contactIds = users.map((u) => Number(u.id));
+  } else if (roleId === "R4") {
+    const appts = await db.Appointment.findAll({
+      attributes: ["bookedByUserId"],
+      order: [["id", "DESC"]],
+      limit: 200,
+      raw: true,
+    });
+    const seen = new Set();
+    for (const a of appts) {
+      const pid = Number(a.bookedByUserId);
+      if (pid && pid !== meId && !seen.has(pid)) {
+        seen.add(pid);
+        contactIds.push(pid);
+      }
+    }
+  } else {
+    contactIds = [...convOrder];
+  }
+
+  // 3. Tải hồ sơ user (kèm chức danh positionData nếu là bác sĩ) trong 1 truy vấn
+  const allIds = [...new Set([...convOrder, ...contactIds])];
+  const userMap = new Map();
+  if (allIds.length > 0) {
+    const rows = await db.User.findAll({
+      where: { id: { [Op.in]: allIds } },
+      attributes: USER_ATTRS,
+      include: [
+        { model: db.AllCode, as: "positionData", attributes: ["valueVi", "valueEn"], required: false },
+      ],
+      raw: false,
+    });
+    for (const row of rows) {
+      const u = row.get({ plain: true });
+      userMap.set(Number(u.id), {
+        ...toUserSummary(u),
+        positionData: u.positionData || null,
+      });
+    }
+  }
+
+  const conversations = convOrder
+    .map((pid) => {
+      const u = userMap.get(pid);
+      if (!u) return null;
+      return {
+        ...u,
+        ...lastByPeer.get(pid),
+      };
+    })
+    .filter(Boolean);
+
+  const contacts = contactIds
+    .map((pid) => {
+      const u = userMap.get(pid);
+      if (!u) return null;
+      const last = lastByPeer.get(pid);
+      return last ? { ...u, ...last } : u;
+    })
+    .filter(Boolean);
+
+  return {
+    errCode: 0,
+    data: { conversations, contacts },
+  };
+};
+
 let delMsg = ({ msgId, userId }) => {
   return new Promise(async (resolve, reject) => {
     try {
       if (!msgId) {
-                resolve({
+        resolve({
           errCode: 1,
           errMessage: "Missing parameter",
         });
@@ -160,7 +334,6 @@ let delMsg = ({ msgId, userId }) => {
             errMessage: "Message not found",
           });
         } else {
-          // Optional: Check if userId matches senderId for authorization
           if (msg.senderId != userId) {
             return resolve({
               errCode: 3,
@@ -172,7 +345,6 @@ let delMsg = ({ msgId, userId }) => {
           resolve({
             errMessage: "delMsg",
             errCode: 0,
-            // data: msgData,
           });
         }
       }
@@ -185,5 +357,6 @@ let delMsg = ({ msgId, userId }) => {
 module.exports = {
   saveMsg: saveMsg,
   getMsg: getMsg,
+  getChatContacts: getChatContacts,
   delMsg: delMsg,
 };

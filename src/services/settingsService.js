@@ -4,6 +4,7 @@
  *  - Sau khi lưu, giá trị có hiệu lực ngay trong tiến trình này (CONFIG là đối tượng sống); các tiến trình khác nạp lại mỗi REFRESH_MS.
  *  - Mọi giá trị là số nguyên trong khoảng cho phép; riêng ngưỡng nhiệt: đỏ phải lớn hơn vàng.
  */
+const logger = require("../utils/logger");
 const db = require("../models");
 const { CONFIG, CONFIG_DEFAULTS, applyConfig, QueueError } = require("./queue/queueRules");
 
@@ -94,9 +95,9 @@ const update = async ({ changes, actor }) => {
 let timer = null;
 /** Nạp lúc khởi động và làm mới định kỳ (nhiều tiến trình cùng đọc một CSDL). */
 const start = async () => {
-  try { await load(); } catch (e) { console.error("[Settings] không nạp được cấu hình:", e.message); }
+  try { await load(); } catch (e) { logger.error("[Settings] không nạp được cấu hình:", e.message); }
   if (!timer) {
-    timer = setInterval(() => load().catch((e) => console.error("[Settings] làm mới lỗi:", e.message)), REFRESH_MS);
+    timer = setInterval(() => load().catch((e) => logger.error("[Settings] làm mới lỗi:", e.message)), REFRESH_MS);
     timer.unref();
   }
 };

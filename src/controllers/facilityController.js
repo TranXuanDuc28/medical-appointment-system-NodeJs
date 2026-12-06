@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 import db from '../models/index';
 import { Op } from 'sequelize';
 import { sendError, jsonText, plainFacility } from '../utils/apiHelpers';
@@ -16,7 +17,7 @@ let getAllFacilities = async (req, res) => {
             data: facilities.map(plainFacility)
         });
     } catch (error) {
-        console.log(error);
+        logger.info(error);
         return res.status(500).json({
             errCode: -1,
             message: 'Error from server',
@@ -43,7 +44,7 @@ let getFeaturedFacilities = async (req, res) => {
             data: facilities.map(plainFacility)
         });
     } catch (error) {
-        console.log(error);
+        logger.info(error);
         return res.status(500).json({
             errCode: -1,
             message: 'Error from server',
@@ -89,7 +90,7 @@ let getFacilityById = async (req, res) => {
             data: plainFacility(facility)
         });
     } catch (error) {
-        console.log(error);
+        logger.info(error);
         return res.status(500).json({
             errCode: -1,
             message: 'Error from server',
@@ -200,7 +201,7 @@ let searchFacilities = async (req, res) => {
             }
         });
     } catch (error) {
-        console.log(error);
+        logger.info(error);
         return res.status(500).json({
             errCode: -1,
             message: 'Error from server',
@@ -383,7 +384,7 @@ let getFilterOptions = async (req, res) => {
             }
         });
     } catch (error) {
-        console.log(error);
+        logger.info(error);
         return res.status(500).json({
             errCode: -1,
             message: 'Error from server',

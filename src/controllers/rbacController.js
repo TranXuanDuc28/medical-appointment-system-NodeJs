@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const rbac = require("../services/rbacService");
 const audit = require("../services/auditService");
 const db = require("../models/index");
@@ -9,7 +10,7 @@ const kickSockets = (req, userId) => {
     const io = req.app && req.app.get("socketio");
     if (io) io.in(`user:${userId}`).disconnectSockets(true);
   } catch (e) {
-    console.error("[RBAC] kickSockets:", e.message);
+    logger.error("[RBAC] kickSockets:", e.message);
   }
 };
 
@@ -21,7 +22,7 @@ const handle = (fn) => async (req, res) => {
     if (e instanceof rbac.RbacError) {
       return res.status(e.status).json({ errCode: e.status, errMessage: e.message });
     }
-    console.error("[RBAC controller]", e);
+    logger.error("[RBAC controller]", e);
     return res.status(500).json({ errCode: -1, errMessage: "Lỗi từ server!" });
   }
 };
@@ -111,7 +112,7 @@ const guardRoleChange = async (req, res, next) => {
     return next();
   } catch (e) {
     if (e instanceof rbac.RbacError) return res.status(e.status).json({ errCode: e.status, errMessage: e.message });
-    console.error("[guardRoleChange]", e);
+    logger.error("[guardRoleChange]", e);
     return res.status(500).json({ errCode: -1, errMessage: "Lỗi từ server!" });
   }
 };

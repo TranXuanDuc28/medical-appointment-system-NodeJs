@@ -62,6 +62,7 @@ module.exports = {
     ["POST", "/api/patient-book-appointment", PUBLIC],
     ["POST", "/api/verify-book-appointment", PUBLIC],
     ["POST", "/api/cancel-appointment", CANCEL],
+    ["POST", "/api/reschedule-appointment", [P.BOOKING_CANCEL_OWN, P.BOOKING_CANCEL_ANY]], // chủ lịch hẹn hoặc nhân viên (kiểm tra trong service)
     ["GET", "/api/get-patient-appointments", AUTH], // policy: own / any / treated
     ["GET", "/api/get-patient-history", AUTH], // policy: own / any / treated (+ audit)
 
@@ -78,6 +79,8 @@ module.exports = {
 
     // ---- Hàng đợi (quyền chi tiết + kiểm tra chủ vé/bác sĩ nằm trong queueService) ----
     ["POST", "/api/queue/check-in", AUTH], // nhân viên có queue:checkin hoặc chính bệnh nhân đặt lịch
+    ["GET", "/api/queue/today-bookings", [P.QUEUE_CHECKIN, P.BOOKING_READ_ANY]],
+    ["GET", "/api/queue/today-tickets", [P.QUEUE_CHECKIN, P.QUEUE_WALKIN_CREATE]],
     ["POST", "/api/queue/walk-in", [P.QUEUE_WALKIN_CREATE]],
     ["GET", "/api/queue/walk-in/suggest", [P.QUEUE_WALKIN_CREATE, P.QUEUE_REBALANCE]],
     ["GET", "/api/queue/heatmap", [P.QUEUE_REBALANCE, P.ANALYTICS_READ]],
@@ -87,6 +90,10 @@ module.exports = {
     ["GET", "/api/billing/invoices", [P.PAYMENT_READ]],
     ["POST", "/api/billing/invoices/:id/pay", [P.PAYMENT_CONFIRM]],
     ["GET", "/api/queue/stats", [P.ANALYTICS_READ, P.QUEUE_REBALANCE]],
+    ["GET", "/api/queue/eta-accuracy", [P.ANALYTICS_READ, P.AI_METRICS_READ]],
+    ["POST", "/api/feedback", AUTH], // chỉ chủ lịch hẹn của lượt khám đã xong (kiểm tra trong service)
+    ["GET", "/api/feedback/pending", AUTH],
+    ["GET", "/api/feedback/summary", [P.ANALYTICS_READ]],
     ["POST", "/api/queue/doctor/call-next", [P.QUEUE_CALL]],
     ["GET", "/api/queue/doctor/board", [P.QUEUE_CALL]],
     ["POST", "/api/queue/tickets/:id/call", [P.QUEUE_CALL]],
@@ -100,7 +107,8 @@ module.exports = {
     ["POST", "/api/queue/tickets/:id/cancel", AUTH], // chủ vé hoặc queue:checkin
     ["GET", "/api/queue/my-tickets", AUTH],
     ["GET", "/api/queue/rooms/:roomId/display", [P.QUEUE_DISPLAY_READ, P.QUEUE_CALL, P.QUEUE_CHECKIN, P.QUEUE_REBALANCE]],
-    ["GET", "/api/queue/rooms", [P.QUEUE_CHECKIN, P.QUEUE_CALL, P.QUEUE_REBALANCE, P.ROOM_MANAGE]],
+    ["GET", "/api/queue/tts", [P.QUEUE_DISPLAY_READ, P.QUEUE_CALL, P.QUEUE_CHECKIN, P.QUEUE_REBALANCE]],
+    ["GET", "/api/queue/rooms", [P.QUEUE_DISPLAY_READ, P.QUEUE_CHECKIN, P.QUEUE_CALL, P.QUEUE_REBALANCE, P.ROOM_MANAGE]],
     ["POST", "/api/queue/rooms", [P.ROOM_MANAGE]],
     ["PUT", "/api/queue/rooms/:id", [P.ROOM_MANAGE]],
     ["PUT", "/api/queue/assign-room", [P.ROOM_MANAGE]],
@@ -115,6 +123,7 @@ module.exports = {
     ["POST", "/api/payos/create-payment-link", [P.PAYMENT_CONFIRM]],
 
     // ---- Chat / upload ----
+    ["GET", "/api/chat/contacts", AUTH],
     ["GET", "/api/get-msg/:receiverId", AUTH],
     ["POST", "/api/del-msg/:id", AUTH],
     ["POST", "/api/upload-file", AUTH],

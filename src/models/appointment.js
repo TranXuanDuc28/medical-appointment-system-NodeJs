@@ -17,6 +17,7 @@ module.exports = (sequelize, DataTypes) => {
       confirmedAt: DataTypes.DATE,
       cancelledAt: DataTypes.DATE,
       cancelReason: DataTypes.STRING,
+      rescheduleCount: { type: DataTypes.TINYINT.UNSIGNED, field: "reschedule_count" },
     },
     { tableName: "appointments" }
   );

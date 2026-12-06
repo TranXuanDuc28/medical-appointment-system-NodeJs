@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 require("dotenv").config();
 import nodemailer from "nodemailer";
 
@@ -23,9 +24,9 @@ let sendSimpleEmailDirect = async (dataSend) => {
       subject: "Thông tin đặt lịch khám bệnh", // Subject line
       html: getBodyHTMLEmail(dataSend),
     });
-    console.log("✅ Gửi email xác nhận thành công:", info.messageId);
+    logger.info("✅ Gửi email xác nhận thành công:", info.messageId);
   } catch (error) {
-    console.error("❌ Gửi email xác nhận thất bại:", error);
+    logger.error("❌ Gửi email xác nhận thất bại:", error);
     throw error;
   }
 };
@@ -178,13 +179,13 @@ let sendAttachmentDirect = async (dataSend) => {
         },
       ],
     });
-    console.log("✅ Gửi email đơn thuốc kèm hóa đơn thành công:", info.messageId);
+    logger.info("✅ Gửi email đơn thuốc kèm hóa đơn thành công:", info.messageId);
     return {
       errCode: 0,
       errMessage: "Send remedy success!",
     };
   } catch (error) {
-    console.error("❌ Gửi email đơn thuốc thất bại:", error);
+    logger.error("❌ Gửi email đơn thuốc thất bại:", error);
     throw error;
   }
 };
@@ -210,9 +211,9 @@ let sendEmailPaymentSuccessDirect = async (dataSend) => {
       subject: "Thông báo: Giao dịch thanh toán thành công!",
       html: getBodyHTMLEmailPayment(dataSend),
     });
-    console.log("✅ Gửi email thanh toán thành công:", info.messageId);
+    logger.info("✅ Gửi email thanh toán thành công:", info.messageId);
   } catch (error) {
-    console.error("❌ Gửi email thanh toán thất bại:", error);
+    logger.error("❌ Gửi email thanh toán thất bại:", error);
     throw error;
   }
 };
@@ -234,6 +235,27 @@ let getBodyHTMLEmailPayment = (dataSend) => {
   return result;
 };
 
+/* ---------------- EMAIL DỜI LỊCH (nội dung dựng ở utils/rescheduleEmail.js) ---------------- */
+const { buildRescheduleEmail, emailEnabled } = require("../utils/rescheduleEmail");
+
+let sendRescheduleEmailDirect = async (dataSend) => {
+  let transporter = nodemailer.createTransport({
+    host: "smtp.gmail.com",
+    port: 587,
+    secure: false,
+    auth: { user: process.env.EMAIL_APP, pass: process.env.EMAIL_APP_PASSWORD },
+    tls: { rejectUnauthorized: false },
+  });
+  const { subject, html } = buildRescheduleEmail(dataSend);
+  try {
+    let info = await transporter.sendMail({ from: '"Life Care" <' + process.env.EMAIL_APP + ">", to: dataSend.reciverEmail, subject, html });
+    logger.info("✅ Gửi email dời lịch:", info.messageId);
+  } catch (error) {
+    logger.error("❌ Gửi email dời lịch thất bại:", error);
+    throw error;
+  }
+};
+
 // ---------------- WRAPPERS GỬI QUA TASK QUEUE ----------------
 
 let sendSimpleEmail = async (dataSend) => {
@@ -250,6 +272,13 @@ let sendAttachment = async (dataSend) => {
   };
 };
 
+let sendRescheduleEmail = async (dataSend) => {
+  if (!emailEnabled()) return { sent: false, reason: "EMAIL_DISABLED" };
+  const { addEmailJob } = require("../utils/queue");
+  await addEmailJob("sendRescheduleEmail", dataSend);
+  return { sent: true };
+};
+
 let sendEmailPaymentSuccess = async (dataSend) => {
   const { addEmailJob } = require("../utils/queue");
   await addEmailJob("sendEmailPaymentSuccess", dataSend);
@@ -259,9 +288,11 @@ module.exports = {
   sendSimpleEmail: sendSimpleEmail,
   sendAttachment: sendAttachment,
   sendEmailPaymentSuccess: sendEmailPaymentSuccess,
+  sendRescheduleEmail: sendRescheduleEmail,
   
   // Export direct methods for BullMQ Worker
   sendSimpleEmailDirect: sendSimpleEmailDirect,
   sendAttachmentDirect: sendAttachmentDirect,
   sendEmailPaymentSuccessDirect: sendEmailPaymentSuccessDirect,
+  sendRescheduleEmailDirect: sendRescheduleEmailDirect,
 };

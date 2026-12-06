@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const admin = require("firebase-admin");
 require("dotenv").config();
 
@@ -20,14 +21,14 @@ try {
       }),
     });
     isFirebaseInitialized = true;
-    console.log("Firebase Admin SDK initialized successfully.");
+    logger.info("Firebase Admin SDK initialized successfully.");
   } else {
-    console.warn(
+    logger.warn(
       "Firebase environment variables are missing (FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY). Push notifications will run in Mock/Fallback mode."
     );
   }
 } catch (error) {
-  console.error("Failed to initialize Firebase Admin SDK:", error);
+  logger.error("Failed to initialize Firebase Admin SDK:", error);
 }
 
 /**
@@ -56,13 +57,13 @@ const sendPushNotification = async (fcmToken, title, body, data = {}) => {
   if (isFirebaseInitialized) {
     try {
       const response = await admin.messaging().send(payload);
-      console.log("Push notification sent successfully:", response);
+      logger.info("Push notification sent successfully:", response);
       return response;
     } catch (error) {
-      console.error("Error sending push notification via Firebase:", error);
+      logger.error("Error sending push notification via Firebase:", error);
     }
   } else {
-    console.log(
+    logger.info(
       `[Mock FCM Push Notification]
 To: ${fcmToken}
 Title: ${title}

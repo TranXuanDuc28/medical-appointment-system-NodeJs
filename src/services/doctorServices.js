@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 import { Op } from "sequelize";
 import db from "../models";
 require("dotenv").config();
@@ -58,7 +59,8 @@ let getPrescriptionPDFBase64 = async (data) => {
   await page.setContent(html, { waitUntil: "networkidle0" });
   const pdfBuffer = await page.pdf({ format: "A4", printBackground: true });
   await browser.close();
-  return pdfBuffer.toString("base64");
+  // puppeteer >= 22 trả Uint8Array (toString("base64") của nó KHÔNG mã hoá base64): bọc Buffer cho đúng với mọi phiên bản
+  return Buffer.from(pdfBuffer).toString("base64");
 };
 
 /** Gửi push tới TẤT CẢ thiết bị của user (bảng device_tokens). Lỗi push không làm hỏng nghiệp vụ. */
@@ -67,7 +69,7 @@ const pushToUser = async (userId, title, body, data) => {
     const tokens = await getTokens(userId);
     await Promise.all(tokens.map((t) => Promise.resolve(sendPushNotification(t, title, body, data)).catch(() => {})));
   } catch (e) {
-    console.error("pushToUser failed:", e && e.message);
+    logger.error("pushToUser failed:", e && e.message);
   }
 };
 
@@ -283,6 +285,24 @@ const buildDoctorDetail = async (inputId, lang) => {
   plain.image = imageToString(plain.image);
   plain.Markdown = entry ? markdownShape(entry.tr) : null;
   plain.Doctor_Infor = entry ? doctorInforShape(entry, lang, { dropIds: true }) : null;
+  if (entry && plain.Doctor_Infor) {
+    const specList =
+      entry.profile.doctorSpecialty && entry.profile.doctorSpecialty.specialtyData;
+    const specName = specList && specList[0] ? specList[0].name : null;
+    if (specName) {
+      plain.Doctor_Infor.specialtyName = specName;
+      plain.Doctor_Infor.specialtyData = { name: specName };
+    }
+    if (entry.profile.specialtyId) {
+      const room = await db.Room.findOne({
+        where: { specialtyId: entry.profile.specialtyId, isActive: true },
+        attributes: ["id", "code", "name", "floor"],
+        order: [["id", "ASC"]],
+        raw: true,
+      });
+      plain.assignedRoom = room || null;
+    }
+  }
   return plain;
 };
 
@@ -293,25 +313,98 @@ let getDetailDoctorByIdServices = async (inputId, lang) => {
   return { errCode: 0, data: await buildDoctorDetail(inputId, lang) };
 };
 
+const sanitizeCapacity = (raw, fallback) => {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) return fallback;
+  return Math.min(n, 20);
+};
+
 let bulkCreateScheduleServices = async (data) => {
-  if (!data || !data.arrSchedule || !data.doctorId || !data.formatedDate) {
+  if (!data || !Array.isArray(data.arrSchedule) || !data.doctorId || !data.formatedDate) {
     return { errCode: 1, errMessage: "Missing required param !" };
   }
-  const maxNumber = getMaxNumberSchedule();
+  const defaultMax = getMaxNumberSchedule();
+  const baseMax = sanitizeCapacity(data.maxNumber, defaultMax);
   const rows = [];
   const seen = new Set();
   for (const item of data.arrSchedule || []) {
     const workDate = msToDate(item.date ?? data.formatedDate);
-    const doctorId = item.doctorId ?? data.doctorId;
+    const doctorId = Number(item.doctorId ?? data.doctorId);
     if (!workDate || !item.timeType) {
       return { errCode: 1, errMessage: "Missing required param !" };
     }
     const key = `${doctorId}|${workDate}|${item.timeType}`;
     if (seen.has(key)) continue; // trùng ngay trong yêu cầu
     seen.add(key);
-    rows.push({ doctorId, workDate, timeType: item.timeType, maxNumber });
+    const maxNumber = sanitizeCapacity(item.maxNumber, baseMax);
+    rows.push({ doctorId, workDate, timeType: item.timeType, maxNumber, isClosed: false });
   }
 
+  // Chế độ đồng bộ đầy đủ (sync: true): tạo mới, cập nhật sức chứa/mở lại, xóa ca đã tắt nếu chưa có BN đặt
+  if (data.sync === true) {
+    const targetDateSet = new Set();
+    const rawDates = Array.isArray(data.targetDates) && data.targetDates.length
+      ? data.targetDates
+      : [data.formatedDate];
+    for (const d of rawDates) {
+      const wd = msToDate(d);
+      if (wd) targetDateSet.add(wd);
+    }
+    for (const r of rows) targetDateSet.add(r.workDate);
+
+    const targetDates = [...targetDateSet];
+    const doctorId = Number(data.doctorId);
+    const bookingService = require("./bookingService");
+    const lockedSlots = [];
+
+    for (const workDate of targetDates) {
+      const [existing, occupied] = await Promise.all([
+        db.Schedule.findAll({
+          where: { doctorId, workDate },
+          raw: true,
+        }),
+        bookingService.occupancyOfDay(doctorId, workDate),
+      ]);
+
+      const desiredForDay = rows.filter((r) => r.workDate === workDate);
+      const desiredByTime = new Map(desiredForDay.map((r) => [r.timeType, r]));
+      const existingByTime = new Map(existing.map((e) => [e.timeType, e]));
+
+      const toCreate = [];
+      for (const [timeType, desired] of desiredByTime.entries()) {
+        const cur = existingByTime.get(timeType);
+        const taken = occupied.get(timeType) || 0;
+        const safeCap = Math.max(desired.maxNumber, taken);
+        if (!cur) {
+          toCreate.push({ doctorId, workDate, timeType, maxNumber: safeCap, isClosed: false });
+        } else if (cur.isClosed || Number(cur.maxNumber) !== safeCap) {
+          await db.Schedule.update(
+            { isClosed: false, maxNumber: safeCap },
+            { where: { id: cur.id } }
+          );
+        }
+      }
+
+      if (toCreate.length) {
+        await db.Schedule.bulkCreate(toCreate, { ignoreDuplicates: true });
+      }
+
+      // Các ca bị bỏ chọn: chỉ xóa nếu chưa có bệnh nhân đặt; đã có người đặt thì bảo vệ
+      for (const cur of existing) {
+        if (desiredByTime.has(cur.timeType)) continue;
+        const taken = occupied.get(cur.timeType) || 0;
+        if (taken > 0) {
+          lockedSlots.push({ workDate, timeType: cur.timeType, bookedCount: taken });
+        } else {
+          await db.Schedule.destroy({ where: { id: cur.id } });
+        }
+      }
+    }
+
+    return { errCode: 0, errMessage: "OK", lockedSlots };
+  }
+
+  // Chế độ cũ (tương thích ngược cho caller không gửi sync: true)
   if (rows.length) {
     const dates = [...new Set(rows.map((r) => r.workDate))];
     const existing = await db.Schedule.findAll({
@@ -411,6 +504,12 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
       attributes: isCashier ? ["id", ...patientAttrs] : patientAttrs,
       include: [{ model: db.AllCode, as: "genderData", attributes: LABELS }],
     },
+    {
+      model: db.Patient,
+      as: "patient",
+      attributes: ["id", "fullName", "dateOfBirth", "phoneNumber", "gender", "address", "insuranceNumber", "allergies"],
+      required: false,
+    },
     { model: db.AllCode, as: "timeTypeDataPatient", attributes: LABELS },
   ];
 
@@ -422,13 +521,73 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
   });
   const plains = rows.map((r) => r.get({ plain: true }));
   const bundle = await loadDoctorBundle(plains.map((p) => p.doctorId), lang);
-  // Thu ngân: hoá đơn (kèm dòng, giao dịch) của từng lịch hẹn, tải một lần
+  // Lượt khám, hoá đơn (kèm dòng, giao dịch) và bệnh án (cho bác sĩ) của từng lịch hẹn, tải một lần
+  const visitByAppointment = new Map();
   const invoiceByAppointment = new Map();
-  if (isCashier && plains.length) {
-    const visits = await db.Visit.findAll({ where: { bookingId: { [Op.in]: plains.map((p) => p.id) } }, attributes: ["id", "bookingId"], raw: true });
-    const byVisit = new Map(visits.map((v) => [Number(v.id), Number(v.bookingId)]));
-    const invs = visits.length ? await db.Invoice.findAll({ where: { visitId: { [Op.in]: visits.map((v) => v.id) } }, include: [{ model: db.InvoiceItem, as: "items" }, { model: db.Payment, as: "payments" }], raw: false }) : [];
-    for (const i of invs) invoiceByAppointment.set(byVisit.get(Number(i.visitId)), i);
+  const encounterByAppointment = new Map();
+  if (plains.length) {
+    const visits = await db.Visit.findAll({
+      where: { bookingId: { [Op.in]: plains.map((p) => p.id) } },
+      attributes: ["id", "bookingId", "displayNo", "status", "priority", "triageNote", "checkInAt", "calledAt", "startedAt", "finishedAt"],
+      order: [["id", "DESC"]],
+      raw: true,
+    });
+    const byVisit = new Map();
+    for (const v of visits) {
+      const bId = Number(v.bookingId);
+      if (!visitByAppointment.has(bId)) {
+        visitByAppointment.set(bId, v);
+        byVisit.set(Number(v.id), bId);
+      }
+    }
+    const visitIds = [...byVisit.keys()];
+    if (visitIds.length) {
+      const [invs, encs] = await Promise.all([
+        db.Invoice.findAll({
+          where: { visitId: { [Op.in]: visitIds } },
+          include: [{ model: db.InvoiceItem, as: "items" }, { model: db.Payment, as: "payments" }],
+          raw: false,
+        }),
+        isCashier
+          ? Promise.resolve([])
+          : db.Encounter.findAll({
+              where: { visitId: { [Op.in]: visitIds } },
+              include: [{ model: db.PrescriptionItem, as: "items" }],
+              raw: false,
+            }),
+      ]);
+      for (const i of invs) {
+        const bId = byVisit.get(Number(i.visitId));
+        if (bId) invoiceByAppointment.set(bId, i);
+      }
+      for (const e of encs) {
+        const ep = e.get({ plain: true });
+        const bId = byVisit.get(Number(ep.visitId));
+        if (bId) {
+          const items = (ep.items || [])
+            .slice()
+            .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+            .map((it) => ({
+              medicineId: it.medicineId,
+              name: it.name,
+              quantity: it.quantity,
+              unitPrice: Number(it.unitPrice) || 0,
+              dosage: it.dosage || "",
+              note: it.instruction || "",
+            }));
+          encounterByAppointment.set(bId, {
+            id: ep.id,
+            diagnosis: ep.diagnosis || "",
+            clinicalExam: ep.clinicalExam || "",
+            detailExam: ep.detailExam || "",
+            conclusion: ep.conclusion || "",
+            advice: ep.advice || "",
+            allergy: ep.allergy || "",
+            items,
+          });
+        }
+      }
+    }
   }
 
   const data = [];
@@ -437,9 +596,31 @@ let getListPatientForDoctor = async (doctorId, roleId, date, lang) => {
     // Nhánh bác sĩ: Doctor_Infor là INNER JOIN trong code cũ; nhánh thu ngân: required:false
     if (!entry && !isCashier) continue;
     const b = appointmentRow(p);
-    if (isCashier) {
-      const inv = invoiceByAppointment.get(Number(p.id));
-      b.invoice = inv ? invoiceView(inv) : null;
+    if (b.patientData && p.patient) {
+      b.patientData = {
+        ...b.patientData,
+        dateOfBirth: p.patient.dateOfBirth || null,
+      };
+    }
+    b.patientProfile = p.patient || null;
+    const inv = invoiceByAppointment.get(Number(p.id));
+    b.invoice = inv ? invoiceView(inv) : null;
+    if (!isCashier) {
+      const v = visitByAppointment.get(Number(p.id));
+      b.visit = v
+        ? {
+            id: v.id,
+            displayNo: v.displayNo,
+            status: v.status,
+            priority: v.priority,
+            triageNote: v.triageNote || null,
+            checkInAt: v.checkInAt,
+            calledAt: v.calledAt,
+            startedAt: v.startedAt,
+            finishedAt: v.finishedAt,
+          }
+        : null;
+      b.encounter = encounterByAppointment.get(Number(p.id)) || null;
     }
     if (entry) {
       const info = doctorInforShape(entry, lang, { noLookups: true });
@@ -701,7 +882,7 @@ let getListGDPR = () => {
         data: data.data.records,
       });
     } catch (error) {
-      console.error("Error fetching GDPR data:", error);
+      logger.error("Error fetching GDPR data:", error);
       resolve({
         errCode: 1,
         errMessage: "Failed to fetch GDPR data",
@@ -761,7 +942,7 @@ let updateBookingPaymentStatus = async (bookingId, amount, transactionDateTime, 
   }
   if (result.status !== "ok") {
     // Tiền có thể đã vào tài khoản nhưng không ghi nhận được: log để đối soát thủ công
-    if (result.status !== "duplicate") console.warn(`⚠️ [Payment] Không ghi nhận thanh toán ${invId > 0 ? "hoá đơn " + invId : "booking " + id} (${result.status}), số tiền ${paidAmount}, ref ${ref}`);
+    if (result.status !== "duplicate") logger.warn(`⚠️ [Payment] Không ghi nhận thanh toán ${invId > 0 ? "hoá đơn " + invId : "booking " + id} (${result.status}), số tiền ${paidAmount}, ref ${ref}`);
     return result;
   }
 
@@ -777,7 +958,7 @@ let updateBookingPaymentStatus = async (bookingId, amount, transactionDateTime, 
       language: "vi",
     });
   } catch (e) {
-    console.error("Gửi email xác nhận thanh toán thất bại:", e);
+    logger.error("Gửi email xác nhận thanh toán thất bại:", e);
   }
   // Emit PAYMENT_CONFIRMED to cashier and patient
   try {
@@ -800,7 +981,7 @@ let updateBookingPaymentStatus = async (bookingId, amount, transactionDateTime, 
       }
     }
   } catch (e) {
-    console.error("Emit PAYMENT_CONFIRMED thất bại:", e);
+    logger.error("Emit PAYMENT_CONFIRMED thất bại:", e);
   }
   if (patient) {
     await pushToUser(
@@ -838,9 +1019,9 @@ let postConfirmPayment = async (inputData, io) => {
   if (inputData && inputData.signature && payOS) {
     try {
       paymentData = await payOS.webhooks.verify(inputData);
-      console.log("✅ PayOS webhook verified successfully:", paymentData);
+      logger.info("✅ PayOS webhook verified successfully:", paymentData);
     } catch (verifyError) {
-      console.warn("⚠️ PayOS webhook signature verification failed:", verifyError.message);
+      logger.warn("⚠️ PayOS webhook signature verification failed:", verifyError.message);
       paymentData = inputData.data || inputData;
     }
   } else if (inputData && inputData.data) {
@@ -863,7 +1044,7 @@ let postConfirmPayment = async (inputData, io) => {
   const match = String(description).match(/(BOOKING|INV)[:\s#\-_]*(\d+)/i);
 
   if (!match) {
-    console.warn("Không tìm thấy mã lịch hẹn/hoá đơn trong description:", description);
+    logger.warn("Không tìm thấy mã lịch hẹn/hoá đơn trong description:", description);
     return { error: 0, errCode: 0, message: "Webhook processed (no matching booking pattern)" };
   }
 
@@ -946,7 +1127,7 @@ let createPayOSPaymentLink = (data) => {
         data: paymentLinkRes,
       });
     } catch (e) {
-      console.error("Lỗi tạo link thanh toán PayOS:", e);
+      logger.error("Lỗi tạo link thanh toán PayOS:", e);
       resolve({
         errCode: 1,
         errMessage: e.message || "Tạo link thanh toán thất bại",
@@ -957,7 +1138,7 @@ let createPayOSPaymentLink = (data) => {
 
 // Handle PayOS Webhook
 let handlePayOSWebhook = async (webhookBody, io) => {
-  console.log("👉 [PayOS Webhook] Nhận dữ liệu webhook:", JSON.stringify(webhookBody, null, 2));
+  logger.info("👉 [PayOS Webhook] Nhận dữ liệu webhook:", JSON.stringify(webhookBody, null, 2));
 
   if (!webhookBody) {
     return { errCode: 1, errMessage: "Missing webhook data" };
@@ -970,7 +1151,7 @@ let handlePayOSWebhook = async (webhookBody, io) => {
   // Test webhook của PayOS (kiểm tra kết nối): không có tác dụng phụ nên xử lý trước khi xác thực chữ ký
   const rawData = webhookBody.data || {};
   if (rawData.orderCode === 123 || rawData.description === "test" || webhookBody.description === "test") {
-    console.log("ℹ️ [PayOS Webhook] Xử lý test webhook");
+    logger.info("ℹ️ [PayOS Webhook] Xử lý test webhook");
     return { error: 0, errCode: 0, message: "PayOS test webhook received successfully" };
   }
 
@@ -979,9 +1160,9 @@ let handlePayOSWebhook = async (webhookBody, io) => {
   let verifiedData = null;
   try {
     verifiedData = await payOS.webhooks.verify(webhookBody);
-    console.log("✅ [PayOS Webhook] Signature verified thành công");
+    logger.info("✅ [PayOS Webhook] Signature verified thành công");
   } catch (verifyError) {
-    console.warn("⛔ [PayOS Webhook] Chữ ký không hợp lệ, từ chối:", verifyError.message);
+    logger.warn("⛔ [PayOS Webhook] Chữ ký không hợp lệ, từ chối:", verifyError.message);
     return { errCode: 6, errMessage: "Invalid webhook signature" };
   }
 
@@ -996,7 +1177,7 @@ let handlePayOSWebhook = async (webhookBody, io) => {
         String(verifiedData.desc).toLowerCase().includes("thành công")));
 
   if (!isSuccess) {
-    console.warn("⚠️ [PayOS Webhook] Giao dịch không thành công:", verifiedData);
+    logger.warn("⚠️ [PayOS Webhook] Giao dịch không thành công:", verifiedData);
     return { errCode: 4, errMessage: "Transaction was not successful" };
   }
 
@@ -1006,7 +1187,7 @@ let handlePayOSWebhook = async (webhookBody, io) => {
     (webhookBody.data && webhookBody.data.description) ||
     "";
 
-  console.log("👉 [PayOS Webhook] Nội dung giao dịch (description):", rawDescription);
+  logger.info("👉 [PayOS Webhook] Nội dung giao dịch (description):", rawDescription);
 
   // Hỗ trợ BOOKING123, BOOKING 123, BOOKING: 123, BOOKING#123, BOOKING-123 (booking id là số nguyên)
   // Mã mới INV<mã hoá đơn> (link PayOS tạo từ pha 5a); BOOKING<id> chỉ còn để nhận link cũ đã phát hành.
@@ -1016,11 +1197,11 @@ let handlePayOSWebhook = async (webhookBody, io) => {
   const invoiceCodeId = match && isInvoiceCode ? match[2] : null;
 
   if (!bookingId && !invoiceCodeId) {
-    console.warn("⚠️ [PayOS Webhook] Không tìm thấy bookingId trong:", rawDescription);
+    logger.warn("⚠️ [PayOS Webhook] Không tìm thấy bookingId trong:", rawDescription);
     return { errCode: 2, errMessage: "No bookingId found in description" };
   }
 
-  console.log("👉 [PayOS Webhook] Nhận diện:", bookingId ? `booking ${bookingId}` : `hoá đơn ${invoiceCodeId}`);
+  logger.info("👉 [PayOS Webhook] Nhận diện:", bookingId ? `booking ${bookingId}` : `hoá đơn ${invoiceCodeId}`);
 
   const amount = verifiedData.amount || webhookBody.amount || (webhookBody.data && webhookBody.data.amount) || 0;
   const transactionDateTime = verifiedData.transactionDateTime || new Date().toISOString();
@@ -1028,7 +1209,7 @@ let handlePayOSWebhook = async (webhookBody, io) => {
   const res = await updateBookingPaymentStatus(bookingId, amount, transactionDateTime, io, gatewayRefOf(verifiedData), { invoiceId: invoiceCodeId });
 
   if (res.status === "ok" || res.status === "duplicate") {
-    console.log("✅ [PayOS Webhook] Thanh toán TRANSFER_QR cho booking:", bookingId, `(${res.status})`);
+    logger.info("✅ [PayOS Webhook] Thanh toán TRANSFER_QR cho booking:", bookingId, `(${res.status})`);
     return {
       error: 0,
       errCode: 0,
@@ -1039,7 +1220,7 @@ let handlePayOSWebhook = async (webhookBody, io) => {
       message: "Success",
     };
   }
-  console.warn("⚠️ [PayOS Webhook] Không xử lý được booking:", bookingId, res.status);
+  logger.warn("⚠️ [PayOS Webhook] Không xử lý được booking:", bookingId, res.status);
   if (res.status === "not_found") return { errCode: 3, errMessage: "Booking not found" };
   return { errCode: 5, errMessage: REASON_MESSAGES[res.status](bookingId || `INV${invoiceCodeId}`) };
 };

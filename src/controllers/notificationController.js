@@ -1,8 +1,9 @@
+const logger = require("../utils/logger");
 const notifications = require("../services/notificationService");
 
 /** Mọi endpoint chỉ thao tác trên thông báo của CHÍNH người đăng nhập (userId lấy từ token, không nhận từ client). */
 const fail = (res, e, tag) => {
-  console.error(`[Notifications] ${tag}:`, e);
+  logger.error(`[Notifications] ${tag}:`, e);
   return res.status(500).json({ errCode: -1, errMessage: "Lỗi từ server!" });
 };
 
