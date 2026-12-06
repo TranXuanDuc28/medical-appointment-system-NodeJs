@@ -90,6 +90,46 @@ let handleLogin = async (req, res) => {
   });
 };
 
+// ---- Quên mật khẩu ----
+const resetService = () => require("../services/passwordResetService");
+const resetFail = (res, e) => {
+  if (e && e.status) return res.status(e.status).json({ errCode: 1, errMessage: e.message });
+  logger.error("[PasswordReset]", e);
+  return res.status(500).json({ errCode: -1, errMessage: "Lỗi máy chủ" });
+};
+let handleForgotPassword = async (req, res) => {
+  try {
+    await resetService().request(req.body && req.body.email, {
+      ip: req.ip,
+      language: req.body && req.body.language,
+    });
+    // Phản hồi giống nhau dù email có tồn tại hay không
+    return res.status(200).json({
+      errCode: 0,
+      errMessage: "Nếu email tồn tại trong hệ thống, chúng tôi đã gửi hướng dẫn đặt lại mật khẩu.",
+    });
+  } catch (e) {
+    return resetFail(res, e);
+  }
+};
+let handleCheckResetToken = async (req, res) => {
+  try {
+    const r = await resetService().checkToken(req.query.token);
+    return res.status(200).json({ errCode: 0, valid: r.valid });
+  } catch (e) {
+    return resetFail(res, e);
+  }
+};
+let handleResetPassword = async (req, res) => {
+  try {
+    await resetService().reset(req.body && req.body.token, req.body && req.body.password);
+    auditService.log({ req, action: "PASSWORD_RESET", resource: "auth" });
+    return res.status(200).json({ errCode: 0, errMessage: "Đặt lại mật khẩu thành công" });
+  } catch (e) {
+    return resetFail(res, e);
+  }
+};
+
 let handleLogout = async (req, res) => {
   // Thu hồi refresh token hiện tại để phiên không thể dùng lại sau khi đăng xuất
   await tokenService.revokeRefreshToken(req.cookies && req.cookies.refreshToken);
@@ -226,6 +266,9 @@ let saveFCMToken = async (req, res) => {
 module.exports = {
   handleRegister: handleRegister,
   handleLogin: handleLogin,
+  handleForgotPassword: handleForgotPassword,
+  handleCheckResetToken: handleCheckResetToken,
+  handleResetPassword: handleResetPassword,
   handleGetAllUsers: handleGetAllUsers,
   handleCreateNewUsers: handleCreateNewUsers,
   handleDeleteUsers: handleDeleteUsers,

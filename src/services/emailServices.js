@@ -237,6 +237,7 @@ let getBodyHTMLEmailPayment = (dataSend) => {
 
 /* ---------------- EMAIL DỜI LỊCH (nội dung dựng ở utils/rescheduleEmail.js) ---------------- */
 const { buildRescheduleEmail, emailEnabled } = require("../utils/rescheduleEmail");
+const { buildPasswordResetEmail } = require("../utils/passwordResetEmail");
 
 let sendRescheduleEmailDirect = async (dataSend) => {
   let transporter = nodemailer.createTransport({
@@ -256,11 +257,34 @@ let sendRescheduleEmailDirect = async (dataSend) => {
   }
 };
 
+let sendPasswordResetEmailDirect = async (dataSend) => {
+  let transporter = nodemailer.createTransport({
+    host: "smtp.gmail.com",
+    port: 587,
+    secure: false,
+    auth: { user: process.env.EMAIL_APP, pass: process.env.EMAIL_APP_PASSWORD },
+    tls: { rejectUnauthorized: false },
+  });
+  const { subject, html } = buildPasswordResetEmail(dataSend);
+  try {
+    let info = await transporter.sendMail({ from: '"Life Care" <' + process.env.EMAIL_APP + ">", to: dataSend.reciverEmail, subject, html });
+    logger.info("✅ Gửi email đặt lại mật khẩu:", info.messageId);
+  } catch (error) {
+    logger.error("❌ Gửi email đặt lại mật khẩu thất bại:", error);
+    throw error;
+  }
+};
+
 // ---------------- WRAPPERS GỬI QUA TASK QUEUE ----------------
 
 let sendSimpleEmail = async (dataSend) => {
   const { addEmailJob } = require("../utils/queue");
   await addEmailJob("sendSimpleEmail", dataSend);
+};
+
+let sendPasswordResetEmail = async (dataSend) => {
+  const { addEmailJob } = require("../utils/queue");
+  await addEmailJob("sendPasswordResetEmail", dataSend);
 };
 
 let sendAttachment = async (dataSend) => {
@@ -289,6 +313,8 @@ module.exports = {
   sendAttachment: sendAttachment,
   sendEmailPaymentSuccess: sendEmailPaymentSuccess,
   sendRescheduleEmail: sendRescheduleEmail,
+  sendPasswordResetEmail: sendPasswordResetEmail,
+  sendPasswordResetEmailDirect: sendPasswordResetEmailDirect,
   
   // Export direct methods for BullMQ Worker
   sendSimpleEmailDirect: sendSimpleEmailDirect,

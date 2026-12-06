@@ -20,6 +20,9 @@ module.exports = {
     // ---- Auth ----
     ["POST", "/api/register", PUBLIC],
     ["POST", "/api/login", PUBLIC],
+    ["POST", "/api/forgot-password", PUBLIC],
+    ["GET", "/api/reset-password/check", PUBLIC],
+    ["POST", "/api/reset-password", PUBLIC],
     ["POST", "/api/logout", PUBLIC],
     ["POST", "/api/refresh-token", PUBLIC],
     ["POST", "/api/login-patient-chat", PUBLIC],

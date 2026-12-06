@@ -68,6 +68,8 @@ const executeEmailDirectly = async (taskType, data) => {
       await emailServices.sendEmailPaymentSuccessDirect(data);
     } else if (taskType === "sendRescheduleEmail") {
       await emailServices.sendRescheduleEmailDirect(data);
+    } else if (taskType === "sendPasswordResetEmail") {
+      await emailServices.sendPasswordResetEmailDirect(data);
     }
   } catch (error) {
     logger.error(`[Queue Fallback] Failed to execute email task directly for ${taskType}:`, error);
@@ -101,6 +103,8 @@ export const initQueue = () => {
           await emailServices.sendEmailPaymentSuccessDirect(data);
         } else if (taskType === "sendRescheduleEmail") {
           await emailServices.sendRescheduleEmailDirect(data);
+        } else if (taskType === "sendPasswordResetEmail") {
+          await emailServices.sendPasswordResetEmailDirect(data);
         }
       },
       {

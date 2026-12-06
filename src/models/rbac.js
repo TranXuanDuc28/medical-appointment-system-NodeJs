@@ -66,5 +66,18 @@ module.exports = (sequelize, DataTypes) => {
     { tableName: "refresh_tokens", updatedAt: false }
   );
 
+  sequelize.define(
+    "PasswordReset",
+    {
+      id: { type: DataTypes.BIGINT, primaryKey: true, autoIncrement: true },
+      userId: DataTypes.INTEGER,
+      tokenHash: DataTypes.STRING(64),
+      expiresAt: DataTypes.DATE,
+      usedAt: DataTypes.DATE,
+      ip: DataTypes.STRING(64),
+    },
+    { tableName: "password_resets", updatedAt: false }
+  );
+
   return RbacRole;
 };
