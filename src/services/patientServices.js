@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 import db from "../models/index";
 require("dotenv").config();
 import emailService from "./emailServices";
@@ -29,7 +30,7 @@ let postBookAppointmentServices = async (data) => {
       redirectLink: buildUrlEmail(booking.doctorId, booking.token),
     });
   } catch (emailError) {
-    console.error("[Booking] Gửi email xác nhận lỗi, nhả slot:", emailError.message);
+    logger.error("[Booking] Gửi email xác nhận lỗi, nhả slot:", emailError.message);
     await bookingService.cancelBookingById(booking.id, { force: true });
     return {
       errCode: 8,
@@ -41,7 +42,7 @@ let postBookAppointmentServices = async (data) => {
   if (data.symptoms || data.severity) {
     triageService
       .recordIntake({ bookingId: booking.id, userId: booking.patientId, text: data.symptoms, severity: data.severity })
-      .catch((e) => console.error("[AI] không lưu được triệu chứng:", e.message));
+      .catch((e) => logger.error("[AI] không lưu được triệu chứng:", e.message));
   }
 
   // KHÔNG trả token (token là bí mật xác thực email)
@@ -150,7 +151,7 @@ let getPatientAppointments = async (patientId) => {
       }),
     };
   } catch (error) {
-    console.error("Error fetching patient appointments:", error);
+    logger.error("Error fetching patient appointments:", error);
     return { errCode: -1, errMessage: "Error from the server" };
   }
 };

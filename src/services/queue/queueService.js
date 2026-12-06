@@ -10,6 +10,7 @@
  *  - Sự kiện realtime chỉ phát SAU KHI COMMIT (queueBus), socket server lắng nghe.
  *  - Quy tắc nghiệp vụ thuần nằm ở queueRules.js (có test riêng).
  */
+const logger = require("../../utils/logger");
 const { Op, literal } = require("sequelize");
 const db = require("../../models/index");
 const { todayDate, msToDate } = require("../../utils/dateKey");
@@ -267,7 +268,7 @@ const yieldToForeground = async () => {
   for (let waited = 0; activeRuns > 0 && waited < 5000; waited += 50) await sleep(50);
 };
 const runInBackground = (label, fn) => {
-  backgroundChain = backgroundChain.then(async () => { await yieldToForeground(); return fn(); }).catch((err) => console.error(`[Queue] việc nền "${label}" lỗi:`, err.message));
+  backgroundChain = backgroundChain.then(async () => { await yieldToForeground(); return fn(); }).catch((err) => logger.error(`[Queue] việc nền "${label}" lỗi:`, err.message));
 };
 
 const afterCommit = (ticket, event, extra = {}) => {
@@ -631,7 +632,7 @@ const applyNoShow = async (ticket, actor, t, payload = {}) => {
         try {
           await require("../bookingService").cancelBookingById(bookingId, { force: true, reason: "NO_SHOW" });
         } catch (e) {
-          console.error("[Queue] không huỷ được lịch hẹn sau NO_SHOW:", e.message);
+          logger.error("[Queue] không huỷ được lịch hẹn sau NO_SHOW:", e.message);
         }
       },
     },
@@ -675,7 +676,7 @@ const autoNoShow = async ({ now = new Date(), timeoutMin = CONFIG.AUTO_NOSHOW_MI
       }, { event: EVENT.NO_SHOW });
     } catch (e) {
       out.skipped += 1;
-      console.error(`[Queue] tự đánh vắng mặt vé ${id} lỗi:`, e.message);
+      logger.error(`[Queue] tự đánh vắng mặt vé ${id} lỗi:`, e.message);
     }
   }
   return out;

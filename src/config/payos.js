@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const { PayOS } = require("@payos/node");
 require("dotenv").config();
 
@@ -14,12 +15,12 @@ if (clientId && apiKey && checksumKey) {
       apiKey: apiKey.trim(),
       checksumKey: checksumKey.trim(),
     });
-    console.log("✅ PayOS initialized successfully");
+    logger.info("✅ PayOS initialized successfully");
   } catch (error) {
-    console.error("❌ Error initializing PayOS:", error.message);
+    logger.error("❌ Error initializing PayOS:", error.message);
   }
 } else {
-  console.log(
+  logger.info(
     "⚠️ PayOS credentials not fully configured in .env (PAYOS_CLIENT_ID, PAYOS_API_KEY, PAYOS_CHECKSUM_KEY)"
   );
 }

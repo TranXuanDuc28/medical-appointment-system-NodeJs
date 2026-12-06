@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 import bcrypt from "bcryptjs";
 import db from "../models/index";
 import deviceTokenService from "./deviceTokenService";
@@ -291,7 +292,7 @@ let deleteUsers = (userId) => {
   });
 };
 let updateUserData = (data) => {
-  console.log(data);
+  logger.info(data);
   return new Promise(async (resolve, reject) => {
     try {
       if (!data.id || !data.roleId || !data.gender) {

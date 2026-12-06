@@ -2,6 +2,7 @@
  * Nhật ký truy cập/thao tác nhạy cảm (đọc hồ sơ bệnh án, đổi quyền, đăng nhập...).
  * Ghi bất đồng bộ, lỗi ghi log không được làm hỏng request.
  */
+const logger = require("../utils/logger");
 const db = require("../models/index");
 
 const clientIp = (req) => (req && (req.ip || (req.socket && req.socket.remoteAddress))) || null;
@@ -29,7 +30,7 @@ const log = ({ req, actor, action, resource, resourceId, result = "ALLOWED", met
     meta: meta ? JSON.stringify(meta).slice(0, 4000) : null,
   };
   const p = db.sequelize.models.AccessAuditLog.create(row).catch((e) =>
-    console.error("[Audit] ghi log lỗi:", e.message)
+    logger.error("[Audit] ghi log lỗi:", e.message)
   );
   return p; // test có thể await; production bỏ qua
 };

@@ -5,6 +5,7 @@
  *  - :any     -> mọi bệnh nhân
  * Mọi lần xem dữ liệu của NGƯỜI KHÁC đều được ghi audit (cả cho phép lẫn từ chối).
  */
+const logger = require("../utils/logger");
 const { P } = require("../config/permissions");
 const { has, forbidden } = require("./ownership");
 
@@ -48,7 +49,7 @@ const patientDataPolicy = ({ extract, own, any, treated, action, resource }) => 
       return next();
     }
   } catch (e) {
-    console.error("[Policy] lỗi kiểm tra quan hệ điều trị:", e.message);
+    logger.error("[Policy] lỗi kiểm tra quan hệ điều trị:", e.message);
     return res.status(500).json({ errCode: -1, errMessage: "Lỗi từ server!" });
   }
   audit("DENIED");

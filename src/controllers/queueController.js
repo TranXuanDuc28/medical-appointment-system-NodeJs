@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const queue = require("../services/queue/queueService");
 const analytics = require("../services/queue/queueAnalytics");
 const etaAccuracy = require("../services/ai/etaAccuracy");
@@ -14,7 +15,7 @@ const handle = (fn) => async (req, res) => {
     if (e instanceof QueueError) {
       return res.status(e.status).json({ errCode: e.status === 404 ? 2 : e.status === 403 ? 403 : 1, errMessage: e.message, reason: e.code });
     }
-    console.error("[Queue]", e);
+    logger.error("[Queue]", e);
     return res.status(500).json({ errCode: -1, errMessage: "Lỗi từ server!" });
   }
 };
@@ -146,7 +147,7 @@ const tts = async (req, res) => {
     return res.status(200).send(buf);
   } catch (e) {
     clearTimeout(timer);
-    console.warn("[Queue TTS]", e.message);
+    logger.warn("[Queue TTS]", e.message);
     return res.status(503).json({ errCode: -1, errMessage: "Dịch vụ đọc giọng nói tạm thời không khả dụng" });
   }
 };

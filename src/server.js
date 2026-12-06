@@ -1,3 +1,4 @@
+const logger = require("./utils/logger");
 require("dotenv").config();
 import { validateEnv } from "./config/env";
 // Dừng sớm nếu thiếu cấu hình bắt buộc (JWT secret, DB...)
@@ -56,7 +57,7 @@ initWebRoutes(app);
 // Error handler cuối cùng: không lộ stack trace
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
-  console.error("[Unhandled]", err);
+  logger.error("[Unhandled]", err);
   if (err && err.type === "entity.too.large") {
     return res.status(413).json({ errCode: -1, errMessage: "Dữ liệu gửi lên quá lớn" });
   }
@@ -69,14 +70,14 @@ app.use((err, req, res, next) => {
 connectDB().then(async () => {
   try {
     const r = await syncRbac();
-    console.log("✅ RBAC đã đồng bộ:", JSON.stringify(r));
+    logger.info("✅ RBAC đã đồng bộ:", JSON.stringify(r));
     purgeExpired().catch(() => {});
     setInterval(() => purgeExpired().catch(() => {}), 24 * 3600 * 1000).unref();
-    startReminderScheduler().catch((e) => console.error("❌ Không khởi động được nhắc hẹn:", e.message));
+    startReminderScheduler().catch((e) => logger.error("❌ Không khởi động được nhắc hẹn:", e.message));
     await startSettings(); // nạp cấu hình vận hành (app_settings) trước khi nhận việc
     startAutoNoShow();
   } catch (e) {
-    console.error(
+    logger.error(
       "❌ Không đồng bộ được RBAC. Đã chạy migration chưa? (npx sequelize-cli db:migrate):",
       e.message
     );
@@ -91,5 +92,5 @@ socketInit(app, server);
 
 let port = process.env.PORT || 6969;
 server.listen(port, () => {
-  console.log("Backend Nodejs dang chay voi cong port: " + port);
+  logger.info("Backend Nodejs dang chay voi cong port: " + port);
 });

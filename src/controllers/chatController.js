@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const chatServices = require("../services/chatServices");
 
 // let saveMsg = async (req, res) => {
@@ -46,7 +47,7 @@ let getContacts = async (req, res) => {
     let infor = await chatServices.getChatContacts(req.user.id, req.user.roleId);
     return res.status(200).json(infor);
   } catch (e) {
-    console.error("getContacts error:", e);
+    logger.error("getContacts error:", e);
     return res.status(200).json({
       errCode: -1,
       errMessage: "Error from the server",

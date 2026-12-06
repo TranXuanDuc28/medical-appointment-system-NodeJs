@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 import specialtyService from "../services/specialtyServices";
 import { clearCachePattern } from "../utils/redis";
 
@@ -10,7 +11,7 @@ let createSpecialty = async (req, res) => {
     }
     return res.status(200).json(infor);
   } catch (e) {
-    console.log(e);
+    logger.info(e);
     return res.status(200).json({
       errCode: -1,
       errMessage: "Error from the server",
@@ -22,7 +23,7 @@ let getAllSpecialty = async (req, res) => {
     let infor = await specialtyService.getAllSpecialty(req.query.lang);
     return res.status(200).json(infor);
   } catch (e) {
-    console.log(e);
+    logger.info(e);
     return res.status(200).json({
       errCode: -1,
       errMessage: "Error from the server",
@@ -39,7 +40,7 @@ let getDetailSpecialtyById = async (req, res) => {
     );
     return res.status(200).json(infor);
   } catch (e) {
-    console.log(e);
+    logger.info(e);
     return res.status(200).json({
       errCode: -1,
       errMessage: "Error from the server",

@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 import userServices from "../services/userServices";
 import tokenService from "../services/tokenService";
 import auditService from "../services/auditService";
@@ -145,7 +146,7 @@ let handleRefreshToken = async (req, res) => {
       token: result.accessToken,
     });
   } catch (error) {
-    console.error("Lỗi khi refresh token:", error);
+    logger.error("Lỗi khi refresh token:", error);
     return res.status(500).json({
       errCode: -1,
       errMessage: "Lỗi hệ thống khi refresh token!",

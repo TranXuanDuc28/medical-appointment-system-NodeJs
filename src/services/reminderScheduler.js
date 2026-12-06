@@ -5,6 +5,7 @@
  *  - Cảnh báo sắp đến lượt: lắng nghe queueBus.
  * Tắt hẳn bằng REMINDERS_ENABLED=false.
  */
+const logger = require("../utils/logger");
 const { bus, CHANGED } = require("../utils/queueBus");
 const reminders = require("./reminderService");
 
@@ -19,7 +20,7 @@ const makeDebouncedHandler = (fn, waitMs = 1500) => {
     clearTimeout(timers.get(key));
     const t = setTimeout(() => {
       timers.delete(key);
-      Promise.resolve(fn(p)).catch((e) => console.error("[Reminder] queue-change lỗi:", e.message));
+      Promise.resolve(fn(p)).catch((e) => logger.error("[Reminder] queue-change lỗi:", e.message));
     }, waitMs);
     if (t.unref) t.unref();
     timers.set(key, t);
@@ -28,7 +29,7 @@ const makeDebouncedHandler = (fn, waitMs = 1500) => {
 
 const startReminderScheduler = async () => {
   if (String(process.env.REMINDERS_ENABLED).toLowerCase() === "false") {
-    console.log("ℹ️ Nhắc hẹn đã tắt (REMINDERS_ENABLED=false)");
+    logger.info("ℹ️ Nhắc hẹn đã tắt (REMINDERS_ENABLED=false)");
     return { stop: async () => {} };
   }
   const everyMs = Math.max(30, Number(process.env.REMINDER_SCAN_SECONDS) || 300) * 1000;
@@ -41,10 +42,10 @@ const startReminderScheduler = async () => {
   const scan = async () => {
     try {
       const r = await reminders.scanDueReminders();
-      if (r.sent) console.log(`[Reminder] đã gửi ${r.sent} nhắc hẹn (trùng bỏ qua: ${r.duplicates})`);
+      if (r.sent) logger.info(`[Reminder] đã gửi ${r.sent} nhắc hẹn (trùng bỏ qua: ${r.duplicates})`);
       return r;
     } catch (e) {
-      console.error("[Reminder] quét lỗi:", e.message);
+      logger.error("[Reminder] quét lỗi:", e.message);
       return null;
     }
   };
@@ -74,7 +75,7 @@ const startReminderScheduler = async () => {
     });
     mode = "bullmq";
   } catch (e) {
-    console.warn(`⚠️ Nhắc hẹn: không dùng được BullMQ (${e.message}); chạy bằng setInterval.`);
+    logger.warn(`⚠️ Nhắc hẹn: không dùng được BullMQ (${e.message}); chạy bằng setInterval.`);
     const h = setInterval(scan, everyMs);
     if (h.unref) h.unref();
     stoppers.push(async () => clearInterval(h));
@@ -84,7 +85,7 @@ const startReminderScheduler = async () => {
   if (boot.unref) boot.unref();
   stoppers.push(async () => clearTimeout(boot));
 
-  console.log(`✅ Nhắc hẹn đã bật (${mode}, chu kỳ ${everyMs / 1000}s)`);
+  logger.info(`✅ Nhắc hẹn đã bật (${mode}, chu kỳ ${everyMs / 1000}s)`);
   return { mode, scan, stop: async () => { for (const s of stoppers) await s().catch(() => {}); } };
 };
 

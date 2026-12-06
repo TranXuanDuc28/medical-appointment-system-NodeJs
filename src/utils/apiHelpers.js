@@ -2,6 +2,7 @@
  * Hàm hỗ trợ cho khu gói khám / cơ sở y tế / khảo sát / chat: include chuyên khoa, đổi lỗi ràng buộc CSDL thành thông báo dễ hiểu,
  * chuẩn hoá JSON và rating.
  */
+const logger = require("./logger");
 const db = require("../models");
 
 /** Include Specialty (+ bản dịch theo lang) dùng cho Package; thay cho Specialty + Markdown cũ. */
@@ -55,7 +56,7 @@ const friendlyDbError = (error) => {
 const sendError = (res, error) => {
   const f = friendlyDbError(error);
   if (f) return res.status(f.status).json({ errCode: f.status === 409 ? 4 : 3, message: f.message });
-  console.log(error);
+  logger.info(error);
   return res.status(500).json({ errCode: -1, message: "Error from server", error: error.message });
 };
 

@@ -7,6 +7,7 @@
  *   2. là người gửi/người nhận của một tin nhắn đính kèm file đó.
  * Không đủ điều kiện => 404 (không tiết lộ file có tồn tại hay không).
  */
+const logger = require("../utils/logger");
 const path = require("path");
 const fs = require("fs");
 
@@ -45,7 +46,7 @@ const makeUploadsHandler = ({ dir, authenticate, isParticipant = defaultIsPartic
     try {
       user = await authenticate(req);
     } catch (e) {
-      console.error("[Uploads] Lỗi xác thực:", e.message);
+      logger.error("[Uploads] Lỗi xác thực:", e.message);
       return res.status(503).json({ errCode: -1, errMessage: "Dịch vụ xác thực tạm thời không khả dụng" });
     }
     if (!user) return res.status(401).json({ errCode: -1, errMessage: "Not authenticated user" });

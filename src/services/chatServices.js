@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const db = require("../models");
 import { Op } from "sequelize";
 
@@ -155,7 +156,7 @@ let getMsg = (id, userId, offset) => {
         data: result,
       });
     } catch (e) {
-      console.error("Error in getMsg:", e);
+      logger.error("Error in getMsg:", e);
       reject({
         errCode: -1,
         errMessage: "Internal server error",

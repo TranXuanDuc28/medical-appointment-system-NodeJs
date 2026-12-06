@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const settings = require("../services/settingsService");
 const audit = require("../services/auditService");
 const { QueueError } = require("../services/queue/queueRules");
@@ -8,7 +9,7 @@ const handle = (fn) => async (req, res) => {
     return res.status(200).json({ errCode: 0, errMessage: "OK", data });
   } catch (e) {
     if (e instanceof QueueError) return res.status(e.status).json({ errCode: e.status, errMessage: e.message, reason: e.code });
-    console.error("[Settings controller]", e);
+    logger.error("[Settings controller]", e);
     return res.status(500).json({ errCode: -1, errMessage: "Lỗi từ server!" });
   }
 };
