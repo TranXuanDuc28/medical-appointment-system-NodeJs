@@ -70,7 +70,8 @@
     "load:queue": "node scripts/load-queue.js",
     "seed:demo": "node scripts/seed-demo.js",
     "demo:reset": "node scripts/demo-reset.js",
-    "db:backup": "node scripts/db-backup.js"
+    "db:backup": "node scripts/db-backup.js",
+    "seed:sim-metrics": "node scripts/seed-sim-metrics.js"
   },
   "keywords": [
     "fullstack",
