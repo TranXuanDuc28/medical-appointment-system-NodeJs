@@ -2,6 +2,7 @@ const logger = require("../utils/logger");
 import userServices from "../services/userServices";
 import tokenService from "../services/tokenService";
 import auditService from "../services/auditService";
+import socialAuthService from "../services/socialAuthService";
 
 const numEnv = (name, fallback) =>
   process.env[name] && !isNaN(+process.env[name]) ? +process.env[name] : fallback;
@@ -89,6 +90,29 @@ let handleLogin = async (req, res) => {
     token: userData.token ? userData.token : ""
   });
 };
+
+// Đăng nhập Google / Facebook: body { accessToken }
+const socialLoginHandler = (provider) => async (req, res) => {
+  const accessToken = req.body && req.body.accessToken;
+  if (!accessToken || typeof accessToken !== "string" || accessToken.length > 4096) {
+    return res.status(400).json({ errCode: 1, errMessage: "Chua co tham so dau vao!" });
+  }
+  const userData = await socialAuthService.socialLogin(provider, accessToken);
+  if (userData.errCode === 0) {
+    await issueTokens(req, res, userData);
+    auditService.log({ req, actor: userData.users, action: "LOGIN", resource: "auth", meta: { provider } });
+  } else {
+    auditService.log({ req, action: "LOGIN_FAILED", resource: "auth", result: "FAILED", meta: { provider, errCode: userData.errCode } });
+  }
+  return res.status(200).json({
+    errCode: userData.errCode,
+    errMessage: userData.errMessage,
+    users: userData.users || {},
+    token: userData.token || "",
+  });
+};
+let handleLoginGoogle = socialLoginHandler("google");
+let handleLoginFacebook = socialLoginHandler("facebook");
 
 let handleLogout = async (req, res) => {
   // Thu hồi refresh token hiện tại để phiên không thể dùng lại sau khi đăng xuất
@@ -226,6 +250,8 @@ let saveFCMToken = async (req, res) => {
 module.exports = {
   handleRegister: handleRegister,
   handleLogin: handleLogin,
+  handleLoginGoogle: handleLoginGoogle,
+  handleLoginFacebook: handleLoginFacebook,
   handleGetAllUsers: handleGetAllUsers,
   handleCreateNewUsers: handleCreateNewUsers,
   handleDeleteUsers: handleDeleteUsers,

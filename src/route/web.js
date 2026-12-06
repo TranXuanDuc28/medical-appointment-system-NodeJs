@@ -140,6 +140,8 @@ let initWebRoutes = (app) => {
   router.get("/api/rbac/audit-logs", rbacController.auditLogs);
   router.post("/api/register", authLimiter, userController.handleRegister);
   router.post("/api/login", authLimiter, userController.handleLogin);
+  router.post("/api/login-google", authLimiter, userController.handleLoginGoogle);
+  router.post("/api/login-facebook", authLimiter, userController.handleLoginFacebook);
   router.post("/api/logout", userController.handleLogout);
   router.post("/api/refresh-token", authLimiter, userController.handleRefreshToken);
   router.post(
