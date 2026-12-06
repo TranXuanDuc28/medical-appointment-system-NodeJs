@@ -15,6 +15,10 @@ const sequelize = new Sequelize(
     port: process.env.DB_PORT,
     dialect: process.env.DB_DIALECT,
     logging: false,
+    // mysql2 >= 3.2x từ chối lấy khóa công khai qua kết nối không TLS (caching_sha2_password). Chỉ bật khi DB nằm trong
+    // mạng riêng (Docker Compose): DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true. Mặc định TẮT.
+    dialectOptions:
+      process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === "true" ? { allowPublicKeyRetrieval: true } : {},
     query: { raw: true },
     timezone: "+07:00",
     // Mặc định Sequelize chỉ 5 kết nối: quá ít cho giờ cao điểm (mỗi thao tác hàng đợi giữ 1 kết nối suốt transaction)

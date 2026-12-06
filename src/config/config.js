@@ -8,6 +8,8 @@ module.exports = {
     port: process.env.DB_PORT,
     dialect: process.env.DB_DIALECT,
     timezone: "+07:00",
+    dialectOptions:
+      process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === "true" ? { allowPublicKeyRetrieval: true } : {},
   },
   test: {
     username: "root",
