@@ -5,6 +5,8 @@
  * và quan trọng nhất: AI chết/chậm/sai thì hàng đợi VẪN chạy bình thường (dự phòng).
  * Không gửi email thật: đặt lịch qua bookingService (không qua patientServices).
  */
+// Bệnh nhân tự check-in được từ N phút trước giờ hẹn: mở cả ngày để test không phụ thuộc giờ chạy (như queue.engine.test.js)
+process.env.SELF_CHECKIN_EARLY_MIN = process.env.SELF_CHECKIN_EARLY_MIN || "1440";
 const test = require("node:test");
 const { after } = test;
 const assert = require("node:assert/strict");

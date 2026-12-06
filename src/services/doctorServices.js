@@ -58,7 +58,8 @@ let getPrescriptionPDFBase64 = async (data) => {
   await page.setContent(html, { waitUntil: "networkidle0" });
   const pdfBuffer = await page.pdf({ format: "A4", printBackground: true });
   await browser.close();
-  return pdfBuffer.toString("base64");
+  // puppeteer >= 22 trả Uint8Array (toString("base64") của nó KHÔNG mã hoá base64): bọc Buffer cho đúng với mọi phiên bản
+  return Buffer.from(pdfBuffer).toString("base64");
 };
 
 /** Gửi push tới TẤT CẢ thiết bị của user (bảng device_tokens). Lỗi push không làm hỏng nghiệp vụ. */
