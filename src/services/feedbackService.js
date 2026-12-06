@@ -63,6 +63,29 @@ const submit = async ({ userId, visitId, rating, waitRating, doctorRating, comme
   }
 };
 
+/**
+ * Mời đánh giá ngay khi khám xong: thông báo trong ứng dụng (+ push nếu có thiết bị) cho NGƯỜI ĐẶT LỊCH.
+ * Bệnh nhân vãng lai không có tài khoản => không gửi. dedupeKey theo lượt khám nên gọi lại không gửi trùng.
+ * @returns {Promise<{sent:boolean, reason?:string}>}
+ */
+const inviteAfterVisit = async (visitId) => {
+  const [v] = await query(
+    `SELECT v.id, v.status, a.booked_by_user_id AS ownerId, f.id AS feedbackId
+       FROM visits v JOIN appointments a ON a.id = v.appointment_id LEFT JOIN visit_feedback f ON f.visit_id = v.id WHERE v.id = ?`,
+    [Number(visitId)]
+  );
+  if (!v || !v.ownerId) return { sent: false, reason: "NO_OWNER" };
+  if (v.status !== "COMPLETED") return { sent: false, reason: "NOT_COMPLETED" };
+  if (v.feedbackId) return { sent: false, reason: "ALREADY" };
+  const { notify } = require("./notificationService");
+  const r = await notify({
+    userId: v.ownerId, type: "FEEDBACK_INVITE", title: "Mời đánh giá lần khám",
+    body: "Cảm ơn bạn đã khám tại Life Care. Hãy dành 30 giây đánh giá để chúng tôi phục vụ tốt hơn.",
+    payload: { visitId: Number(v.id), link: "/ve-kham" }, dedupeKey: `feedback-invite:${v.id}`,
+  });
+  return r.sent ? { sent: true } : { sent: false, reason: "DUPLICATE" };
+};
+
 const listPending = async ({ userId, days = PENDING_DAYS }) => {
   const rows = await query(
     `SELECT v.id, v.display_no AS displayNo, DATE_FORMAT(v.visit_date, '%Y-%m-%d') AS visitDate, v.finished_at AS finishedAt,
@@ -124,6 +147,8 @@ const summarize = (rows, { eligible = null, commentLimit = 20 } = {}) => {
     satisfiedPct: pctOf(rows.filter((r) => r.rating >= 4).length, n),
     unsatisfiedPct: pctOf(rows.filter((r) => r.rating <= 2).length, n),
     eligible, responseRatePct: eligible ? pctOf(n, eligible) : null,
+    // Đánh giá do scripts/seed-sim-metrics.js sinh ra (comment bắt đầu "[mô phỏng]"): báo để màn hình cảnh báo
+    simulated: rows.filter((r) => typeof r.comment === "string" && r.comment.startsWith("[mô phỏng]")).length,
     distribution, byDay, byDoctor, byWait, comments,
   };
 };
@@ -162,4 +187,4 @@ const getSummary = async ({ from, to } = {}) => {
   };
 };
 
-module.exports = { submit, listPending, getSummary, summarize, WAIT_BANDS, MIN_DOCTOR_N };
+module.exports = { submit, listPending, inviteAfterVisit, getSummary, summarize, WAIT_BANDS, MIN_DOCTOR_N };

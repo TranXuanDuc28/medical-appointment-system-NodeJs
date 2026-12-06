@@ -1,3 +1,4 @@
+const logger = require("./logger");
 import { Queue, Worker } from "bullmq";
 import emailServices from "../services/emailServices";
 
@@ -11,17 +12,17 @@ const prepareRemedyDataAndSaveHistory = async (data) => {
   const db = require("../models/index");
 
   // 1. Generate PDF
-  console.log(`[Queue] Generating PDF for booking ${data.bookingId}...`);
+  logger.info(`[Queue] Generating PDF for booking ${data.bookingId}...`);
   let pdfBase64 = "";
   try {
     pdfBase64 = await doctorServices.getPrescriptionPDFBase64(data.pdfData);
     data.imgBase64 = `data:application/pdf;base64,${pdfBase64}`;
   } catch (pdfErr) {
-    console.error("[Queue] Error generating PDF prescription:", pdfErr);
+    logger.error("[Queue] Error generating PDF prescription:", pdfErr);
   }
 
   // 2. Create PayOS Payment Link
-  console.log(`[Queue] Creating PayOS payment link for booking ${data.bookingId}...`);
+  logger.info(`[Queue] Creating PayOS payment link for booking ${data.bookingId}...`);
   try {
     const payosRes = await doctorServices.createPayOSPaymentLink({
       bookingId: data.bookingId,
@@ -31,16 +32,16 @@ const prepareRemedyDataAndSaveHistory = async (data) => {
       data.payosUrl = payosRes.checkoutUrl;
     }
   } catch (payosErr) {
-    console.error("[Queue] Error creating PayOS link:", payosErr);
+    logger.error("[Queue] Error creating PayOS link:", payosErr);
   }
 
   // 3. Lưu bệnh án có cấu trúc (encounters + prescription_items, thay MedicalRecord/JSON): 1 bệnh án / lượt khám (UNIQUE visit_id) => upsert, retry job không tạo trùng
-  console.log(`[Queue] Saving encounter for booking ${data.bookingId}...`);
+  logger.info(`[Queue] Saving encounter for booking ${data.bookingId}...`);
   try {
     const encounterService = require("../services/encounterService");
     const visit = data.bookingId ? await db.Visit.findOne({ where: { bookingId: data.bookingId }, attributes: ["id"], raw: true }) : null;
     if (!visit) {
-      console.error(`[Queue] Không có lượt khám cho booking ${data.bookingId}: không lưu được bệnh án`);
+      logger.error(`[Queue] Không có lượt khám cho booking ${data.bookingId}: không lưu được bệnh án`);
     } else {
       // Không ghi đè PDF đã có bằng chuỗi rỗng khi lần này tạo PDF lỗi (document rỗng = giữ nguyên)
       await encounterService.saveEncounter({
@@ -50,13 +51,13 @@ const prepareRemedyDataAndSaveHistory = async (data) => {
       });
     }
   } catch (dbErr) {
-    console.error("[Queue] Error saving encounter to database:", dbErr);
+    logger.error("[Queue] Error saving encounter to database:", dbErr);
   }
 };
 
 // Thư mục chứa các hàm gửi mail gốc để chạy trực tiếp (khi Redis offline)
 const executeEmailDirectly = async (taskType, data) => {
-  console.log(`[Queue Fallback] Processing task ${taskType} directly`);
+  logger.info(`[Queue Fallback] Processing task ${taskType} directly`);
   try {
     if (taskType === "sendSimpleEmail") {
       await emailServices.sendSimpleEmailDirect(data);
@@ -65,9 +66,11 @@ const executeEmailDirectly = async (taskType, data) => {
       await emailServices.sendAttachmentDirect(data);
     } else if (taskType === "sendEmailPaymentSuccess") {
       await emailServices.sendEmailPaymentSuccessDirect(data);
+    } else if (taskType === "sendRescheduleEmail") {
+      await emailServices.sendRescheduleEmailDirect(data);
     }
   } catch (error) {
-    console.error(`[Queue Fallback] Failed to execute email task directly for ${taskType}:`, error);
+    logger.error(`[Queue Fallback] Failed to execute email task directly for ${taskType}:`, error);
   }
 };
 
@@ -87,7 +90,7 @@ export const initQueue = () => {
       "emailQueue",
       async (job) => {
         const { taskType, data } = job.data;
-        console.log(`[Queue Worker] Executing job ${job.id} for task ${taskType}`);
+        logger.info(`[Queue Worker] Executing job ${job.id} for task ${taskType}`);
 
         if (taskType === "sendSimpleEmail") {
           await emailServices.sendSimpleEmailDirect(data);
@@ -96,6 +99,8 @@ export const initQueue = () => {
           await emailServices.sendAttachmentDirect(data);
         } else if (taskType === "sendEmailPaymentSuccess") {
           await emailServices.sendEmailPaymentSuccessDirect(data);
+        } else if (taskType === "sendRescheduleEmail") {
+          await emailServices.sendRescheduleEmailDirect(data);
         }
       },
       {
@@ -105,24 +110,24 @@ export const initQueue = () => {
     );
 
     emailQueue.on("error", (err) => {
-      console.warn("⚠️ BullMQ Queue connection warning:", err.message);
+      logger.warn("⚠️ BullMQ Queue connection warning:", err.message);
     });
 
     emailWorker.on("error", (err) => {
-      console.warn("⚠️ BullMQ Worker connection warning:", err.message);
+      logger.warn("⚠️ BullMQ Worker connection warning:", err.message);
     });
 
     emailWorker.on("completed", (job) => {
-      console.log(`[Queue Worker] Job ${job.id} completed successfully.`);
+      logger.info(`[Queue Worker] Job ${job.id} completed successfully.`);
     });
 
     emailWorker.on("failed", (job, err) => {
-      console.error(`[Queue Worker] Job ${job.id} failed with error:`, err.message);
+      logger.error(`[Queue Worker] Job ${job.id} failed with error:`, err.message);
     });
 
-    console.log("✅ BullMQ Task Queue & Worker initialized successfully!");
+    logger.info("✅ BullMQ Task Queue & Worker initialized successfully!");
   } catch (error) {
-    console.warn("⚠️ Could not initialize BullMQ. Using direct synchronous execution instead.", error.message);
+    logger.warn("⚠️ Could not initialize BullMQ. Using direct synchronous execution instead.", error.message);
     emailQueue = null;
     emailWorker = null;
   }
@@ -142,10 +147,10 @@ export const addEmailJob = async (taskType, data) => {
           },
         }
       );
-      console.log(`[Queue] Successfully queued job: ${taskType}`);
+      logger.info(`[Queue] Successfully queued job: ${taskType}`);
       return;
     } catch (err) {
-      console.warn(`[Queue] Failed to add job to BullMQ, falling back to direct execution: ${err.message}`);
+      logger.warn(`[Queue] Failed to add job to BullMQ, falling back to direct execution: ${err.message}`);
     }
   }
 

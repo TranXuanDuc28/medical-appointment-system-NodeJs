@@ -1,3 +1,4 @@
+const logger = require("./logger");
 import { createClient } from "redis";
 
 let client = null;
@@ -22,16 +23,16 @@ export const initRedis = async () => {
   });
 
   client.on("error", (err) => {
-    console.warn("⚠️ Redis client error, running on in-memory fallback cache:", err.message);
+    logger.warn("⚠️ Redis client error, running on in-memory fallback cache:", err.message);
     isRedisConnected = false;
   });
 
   try {
     await client.connect();
     isRedisConnected = true;
-    console.log("✅ Connected to Redis successfully!");
+    logger.info("✅ Connected to Redis successfully!");
   } catch (error) {
-    console.warn("⚠️ Could not connect to Redis. In-memory cache fallback is active.");
+    logger.warn("⚠️ Could not connect to Redis. In-memory cache fallback is active.");
     isRedisConnected = false;
   }
 };
@@ -42,7 +43,7 @@ export const getCache = async (key) => {
       const val = await client.get(key);
       return val ? JSON.parse(val) : null;
     } catch (e) {
-      console.error("Redis get error:", e);
+      logger.error("Redis get error:", e);
     }
   }
   // Memory cache fallback
@@ -64,7 +65,7 @@ export const setCache = async (key, value, ttlSeconds = 300) => {
       });
       return;
     } catch (e) {
-      console.error("Redis set error:", e);
+      logger.error("Redis set error:", e);
     }
   }
   // Memory cache fallback
@@ -80,7 +81,7 @@ export const deleteCache = async (key) => {
       await client.del(key);
       return;
     } catch (e) {
-      console.error("Redis delete error:", e);
+      logger.error("Redis delete error:", e);
     }
   }
   memoryCache.delete(key);
@@ -92,11 +93,11 @@ export const clearCachePattern = async (pattern) => {
       const keys = await client.keys(pattern);
       if (keys && keys.length > 0) {
         await client.del(keys);
-        console.log(`[Redis Cache] Cleared ${keys.length} keys matching pattern: ${pattern}`);
+        logger.info(`[Redis Cache] Cleared ${keys.length} keys matching pattern: ${pattern}`);
       }
       return;
     } catch (e) {
-      console.error("Redis clear cache pattern error:", e);
+      logger.error("Redis clear cache pattern error:", e);
     }
   }
   // Memory cache pattern clearance
@@ -109,7 +110,7 @@ export const clearCachePattern = async (pattern) => {
     }
   }
   if (clearedCount > 0) {
-    console.log(`[Memory Cache] Cleared ${clearedCount} keys matching pattern: ${pattern}`);
+    logger.info(`[Memory Cache] Cleared ${clearedCount} keys matching pattern: ${pattern}`);
   }
 };
 
@@ -121,11 +122,11 @@ export const cacheMiddleware = (ttlSeconds = 300) => {
     try {
       const cachedResponse = await getCache(key);
       if (cachedResponse) {
-        console.log(`[Cache Hit] Serving from cache: ${key}`);
+        logger.info(`[Cache Hit] Serving from cache: ${key}`);
         return res.status(200).json(cachedResponse);
       }
     } catch (err) {
-      console.error("Cache middleware read error:", err);
+      logger.error("Cache middleware read error:", err);
     }
 
     // Capture the original res.json response to store in cache
@@ -134,7 +135,7 @@ export const cacheMiddleware = (ttlSeconds = 300) => {
       if (res.statusCode === 200 && body && body.errCode === 0) {
         // Cache asynchronous set without blocking response
         setCache(key, body, ttlSeconds).catch((err) =>
-          console.error("Cache middleware set error:", err)
+          logger.error("Cache middleware set error:", err)
         );
       }
       return originalJson.call(this, body);
@@ -154,6 +155,6 @@ export const invalidateCache = async (prefixes = []) => {
       fetch(process.env.CHATBOT_SYNC_URL || "http://localhost:5002/api/webhook/sync_data", { method: "POST", timeout: 2000 }).catch(() => {});
     } catch (_) {}
   } catch (err) {
-    console.error("Error invalidating cache:", err);
+    logger.error("Error invalidating cache:", err);
   }
 };

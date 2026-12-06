@@ -64,6 +64,11 @@ test("summarize: điểm theo thời gian chờ thực tế; ca không đo đư�
   assert.equal(by["20-40"].avgRating, null);
 });
 
+test("summarize: đếm đánh giá mô phỏng (comment bắt đầu [mô phỏng])", () => {
+  const s = fb.summarize([row(1, { comment: "[mô phỏng]" }), row(2, { comment: "[mô phỏng] Tốt" }), row(3, { comment: "Thật" }), row(4)]);
+  assert.equal(s.simulated, 2);
+});
+
 test("summarize: góp ý mới nhất trước, bỏ góp ý trống; tập rỗng không lỗi", () => {
   const s = fb.summarize([row(1, { comment: "cũ" }), row(2), row(3, { comment: "mới" })]);
   assert.deepEqual(s.comments.map((c) => c.comment), ["mới", "cũ"]);
@@ -111,4 +116,35 @@ test("DB: không đánh giá được lượt khám chưa hoàn thành", dbOpt, 
   );
   if (!v) return;
   await assert.rejects(() => fb.submit({ userId: Number(v.owner), visitId: Number(v.id), rating: 5 }), (e) => e.code === "NOT_COMPLETED");
+});
+
+test("DB: mời đánh giá khi khám xong — một lần duy nhất, bỏ qua vãng lai/đã đánh giá/chưa xong", dbOpt, async () => {
+  const db = require("../src/models/index");
+  const q = (sql, r) => db.sequelize.query(sql, { replacements: r, type: db.Sequelize.QueryTypes.SELECT });
+  const [cand] = await q(
+    `SELECT v.id, a.booked_by_user_id AS owner FROM visits v JOIN appointments a ON a.id = v.appointment_id
+      WHERE v.status = 'COMPLETED' AND NOT EXISTS (SELECT 1 FROM visit_feedback f WHERE f.visit_id = v.id) LIMIT 1`
+  );
+  if (!cand) return;
+  const visitId = Number(cand.id);
+  const key = `feedback-invite:${visitId}`;
+  try {
+    await db.Notification.destroy({ where: { dedupeKey: key } });
+    assert.deepEqual(await fb.inviteAfterVisit(visitId), { sent: true });
+    const n = await db.Notification.findOne({ where: { dedupeKey: key }, raw: true });
+    assert.equal(n.type, "FEEDBACK_INVITE");
+    assert.equal(Number(n.userId), Number(cand.owner));
+    assert.deepEqual(await fb.inviteAfterVisit(visitId), { sent: false, reason: "DUPLICATE" });
+    await db.VisitFeedback.create({ visitId, userId: cand.owner, doctorId: (await q("SELECT doctor_id d FROM visits WHERE id = ?", [visitId]))[0].d, rating: 5 });
+    await db.Notification.destroy({ where: { dedupeKey: key } });
+    assert.deepEqual(await fb.inviteAfterVisit(visitId), { sent: false, reason: "ALREADY" });
+    assert.deepEqual(await fb.inviteAfterVisit(0), { sent: false, reason: "NO_OWNER" });
+    const [open] = await q("SELECT v.id FROM visits v JOIN appointments a ON a.id = v.appointment_id WHERE v.status <> 'COMPLETED' LIMIT 1");
+    if (open) assert.equal((await fb.inviteAfterVisit(open.id)).reason, "NOT_COMPLETED");
+    const [walk] = await q("SELECT id FROM visits WHERE appointment_id IS NULL AND status = 'COMPLETED' LIMIT 1");
+    if (walk) assert.equal((await fb.inviteAfterVisit(walk.id)).reason, "NO_OWNER");
+  } finally {
+    await db.VisitFeedback.destroy({ where: { visitId } });
+    await db.Notification.destroy({ where: { dedupeKey: key } });
+  }
 });

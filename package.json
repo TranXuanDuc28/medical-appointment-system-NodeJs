@@ -35,6 +35,9 @@
     "@babel/core": "^7.28.4",
     "@babel/node": "^7.28.0",
     "@babel/preset-env": "^7.28.3",
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0",
     "nodemon": "^3.1.10",
     "sequelize-cli": "^6.6.3",
     "socket.io-client": "^4.8.1",
@@ -42,6 +45,8 @@
   },
   "scripts": {
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
+    "lint": "eslint src tests scripts",
+    "lint:fix": "eslint src tests scripts --fix",
     "dev": "nodemon --exec babel-node src/server.js",
     "build-src": "babel src -d build --copy-files",
     "build": "npm run build-src",
@@ -65,7 +70,8 @@
     "load:queue": "node scripts/load-queue.js",
     "seed:demo": "node scripts/seed-demo.js",
     "demo:reset": "node scripts/demo-reset.js",
-    "db:backup": "node scripts/db-backup.js"
+    "db:backup": "node scripts/db-backup.js",
+    "seed:sim-metrics": "node scripts/seed-sim-metrics.js"
   },
   "keywords": [
     "fullstack",

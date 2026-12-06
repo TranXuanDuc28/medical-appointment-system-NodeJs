@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const db = require("../models");
 import fetch from "node-fetch";
 import { assessmentOwner } from "../utils/apiHelpers";
@@ -74,13 +75,13 @@ function calculateScore(answers, questions, testKey) {
       break;
     }
   }
-  console.log("Max Score:", maxScore);
-  console.log("Total Score:", totalScore);
-  console.log("Health Level:", healthLevel);
+  logger.info("Max Score:", maxScore);
+  logger.info("Total Score:", totalScore);
+  logger.info("Health Level:", healthLevel);
 
   const percentage =
     maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
-  console.log("Percentage:", percentage);
+  logger.info("Percentage:", percentage);
   return {
     totalScore,
     maxScore,
@@ -132,22 +133,22 @@ async function getHealthAdvice(answers, scoreResult, questions) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt: prompt }),
     });
-    console.log("AI Response Status:", aiResponse.status);
+    logger.info("AI Response Status:", aiResponse.status);
     const aiText = await aiResponse.text();
     return aiText.trim();
   } catch (error) {
-    console.error("Error getting AI advice:", error);
+    logger.error("Error getting AI advice:", error);
     return "Không thể lấy lời khuyên từ AI vào lúc này.";
   }
 }
 
 // function analyzeCategoryScores(answers, questions) {
 //   const categoryScores = {};
-//   console.log("questions for analysis:", questions);
+//   logger.info("questions for analysis:", questions);
 
 //   for (const question of questions) {
 //     const category = question.category;
-//     console.log("Analyzing question in category:", category);
+//     logger.info("Analyzing question in category:", category);
 //     const userAnswer = answers.find((a) => a.questionId === question.id);
 
 //     if (!categoryScores[category]) {
@@ -209,7 +210,7 @@ let submitAssessment = (data) => {
 
         // Tính điểm
         const scoreResult = calculateScore(answers, questionsForScore, testKey);
-        console.log("Score Result:", scoreResult);
+        logger.info("Score Result:", scoreResult);
         process.stdout.write(
           "Score Result: " + JSON.stringify(scoreResult) + "\n"
         );
@@ -246,7 +247,7 @@ let submitAssessment = (data) => {
         });
       }
     } catch (e) {
-      console.error("submitAssessment error:", e);
+      logger.error("submitAssessment error:", e);
       reject(e);
     }
   });

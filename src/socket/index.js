@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 const socket = require("socket.io");
 const { addUser, removeUser, getOnlineUsers } = require("./onlineUsers");
 const { saveMsg, delMsg } = require("../services/chatServices");
@@ -69,7 +70,7 @@ let socketInit = (app, server) => {
         return next(new Error("UNAUTHORIZED"));
       }
     } catch (e) {
-      console.error("[Socket] lỗi xác thực:", e.message);
+      logger.error("[Socket] lỗi xác thực:", e.message);
       return next(new Error("AUTH_UNAVAILABLE"));
     }
     next();
@@ -123,7 +124,7 @@ let socketInit = (app, server) => {
           .to(`user:${socket.user.id}`)
           .emit("RECEIVED_MSG", isSaved);
       } catch (error) {
-        console.error("SEND_MSG error:", error.message);
+        logger.error("SEND_MSG error:", error.message);
         socket.emit("ERROR", { message: "Không gửi được tin nhắn" });
       }
     });
@@ -142,7 +143,7 @@ let socketInit = (app, server) => {
           .to(`user:${receiverId}`)
           .emit("DELETED_MSG", { msgId });
       } catch (error) {
-        console.error("DELETE_MSG error:", error.message);
+        logger.error("DELETE_MSG error:", error.message);
         socket.emit("ERROR", { message: "Failed to delete message" });
       }
     });
@@ -177,7 +178,7 @@ let socketInit = (app, server) => {
           socket.emit("ERROR", { message: slots.errMessage });
         }
       } catch (error) {
-        console.error("GET_SLOTS error:", error.message);
+        logger.error("GET_SLOTS error:", error.message);
       }
     });
 
@@ -216,7 +217,7 @@ let socketInit = (app, server) => {
           .to(`user:${result.patientId}`)
           .emit("BOOKING_CONFIRMED", confirmation);
       } catch (error) {
-        console.error("BOOK_SLOT error:", error.message);
+        logger.error("BOOK_SLOT error:", error.message);
         socket.emit("ERROR", { message: "Failed to book slot" });
       }
     });
@@ -234,7 +235,7 @@ let socketInit = (app, server) => {
           socket.emit("ERROR", { message: results.errMessage });
         }
       } catch (error) {
-        console.error("SEND_PAYMENT error:", error.message);
+        logger.error("SEND_PAYMENT error:", error.message);
         socket.emit("ERROR", { message: "Failed to send payment" });
       }
     });

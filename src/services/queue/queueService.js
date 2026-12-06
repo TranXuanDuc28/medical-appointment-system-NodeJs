@@ -10,6 +10,7 @@
  *  - Sự kiện realtime chỉ phát SAU KHI COMMIT (queueBus), socket server lắng nghe.
  *  - Quy tắc nghiệp vụ thuần nằm ở queueRules.js (có test riêng).
  */
+const logger = require("../../utils/logger");
 const { Op, literal } = require("sequelize");
 const db = require("../../models/index");
 const { todayDate, msToDate } = require("../../utils/dateKey");
@@ -267,7 +268,7 @@ const yieldToForeground = async () => {
   for (let waited = 0; activeRuns > 0 && waited < 5000; waited += 50) await sleep(50);
 };
 const runInBackground = (label, fn) => {
-  backgroundChain = backgroundChain.then(async () => { await yieldToForeground(); return fn(); }).catch((err) => console.error(`[Queue] việc nền "${label}" lỗi:`, err.message));
+  backgroundChain = backgroundChain.then(async () => { await yieldToForeground(); return fn(); }).catch((err) => logger.error(`[Queue] việc nền "${label}" lỗi:`, err.message));
 };
 
 const afterCommit = (ticket, event, extra = {}) => {
@@ -318,6 +319,7 @@ const runOnce = async (fn, { event }) => {
     runInBackground("ai-initial", () => etaDetail(ticket.id).then((e) => e && aiPredictions.recordInitial(e)));
   } else if (event === EVENT.FINISH) {
     runInBackground("ai-actual", () => aiPredictions.recordActual(ticket.id));
+    runInBackground("feedback-invite", () => require("../feedbackService").inviteAfterVisit(ticket.id)); // mời người đặt lịch đánh giá
   }
   return getTicket(ticket.id);
 };
@@ -631,7 +633,7 @@ const applyNoShow = async (ticket, actor, t, payload = {}) => {
         try {
           await require("../bookingService").cancelBookingById(bookingId, { force: true, reason: "NO_SHOW" });
         } catch (e) {
-          console.error("[Queue] không huỷ được lịch hẹn sau NO_SHOW:", e.message);
+          logger.error("[Queue] không huỷ được lịch hẹn sau NO_SHOW:", e.message);
         }
       },
     },
@@ -675,7 +677,7 @@ const autoNoShow = async ({ now = new Date(), timeoutMin = CONFIG.AUTO_NOSHOW_MI
       }, { event: EVENT.NO_SHOW });
     } catch (e) {
       out.skipped += 1;
-      console.error(`[Queue] tự đánh vắng mặt vé ${id} lỗi:`, e.message);
+      logger.error(`[Queue] tự đánh vắng mặt vé ${id} lỗi:`, e.message);
     }
   }
   return out;
@@ -977,6 +979,8 @@ const getTodayBookings = async ({ q, status, actor }) => {
         id: Number(b.id),
         code: b.code || null,
         status: b.status,
+        doctorId: Number(b.doctorId),
+        rescheduleCount: Number(b.rescheduleCount || 0),
         timeType: b.timeType,
         timeLabel: (b.timeTypeDataPatient && b.timeTypeDataPatient.valueVi) || b.timeType,
         slotStart: startByCode.get(b.timeType) || "99:99",
@@ -1006,7 +1010,7 @@ const getTodayBookings = async ({ q, status, actor }) => {
     })
     .sort((a, b) => a.slotStart.localeCompare(b.slotStart) || a.id - b.id);
 
-  return { date: today, bookings: out };
+  return { date: today, bookings: out, maxReschedules: require("../bookingService").MAX_RESCHEDULES };
 };
 
 /** Danh sách vé đã cấp hôm nay cho quầy lễ tân (lọc tuỳ chọn theo source WALK_IN/APPOINTMENT và từ khoá). */

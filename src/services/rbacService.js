@@ -2,6 +2,7 @@
  * RBAC cấp quyền hạn: đồng bộ danh mục quyền, đọc quyền của vai trò (có cache),
  * và các thao tác quản trị vai trò/quyền/người dùng (kèm chống tự khoá hệ thống).
  */
+const logger = require("../utils/logger");
 const { Op } = require("sequelize");
 const db = require("../models/index");
 const {
@@ -77,7 +78,7 @@ const syncRbac = async () => {
       .map(([keyMap, [valueEn, valueVi]]) => ({ keyMap, type: "ROLE", valueEn, valueVi }));
     if (missing.length) await db.AllCode.bulkCreate(missing);
   } catch (e) {
-    console.warn("[RBAC] Không đồng bộ được allcodes ROLE:", e.message);
+    logger.warn("[RBAC] Không đồng bộ được allcodes ROLE:", e.message);
   }
   return { newPermissions: newPerms.length, newRoles: newRoles.length, grants: grants.length };
 };
@@ -92,7 +93,7 @@ const getRolePermissions = async (roleCode) => {
     const roleExists = await M().RbacRole.count({ where: { code: roleCode } });
     perms = roleExists ? new Set(rows.map((r) => r.permissionCode)) : new Set();
   } catch (e) {
-    console.warn("[RBAC] Không đọc được quyền từ DB, dùng mặc định:", e.message);
+    logger.warn("[RBAC] Không đọc được quyền từ DB, dùng mặc định:", e.message);
     perms = new Set(DEFAULT_ROLE_PERMISSIONS[roleCode] || []);
   }
   permCache.set(roleCode, { perms, exp: Date.now() + PERM_TTL_MS });
@@ -223,7 +224,7 @@ const revokeAllRefreshTokens = async (userId) => {
   try {
     await M().RefreshToken.update({ revokedAt: new Date() }, { where: { userId, revokedAt: null } });
   } catch (e) {
-    console.error("[RBAC] revokeAllRefreshTokens:", e.message);
+    logger.error("[RBAC] revokeAllRefreshTokens:", e.message);
   }
 };
 

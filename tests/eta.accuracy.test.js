@@ -56,3 +56,9 @@ test("summarize: sai số âm (báo ngắn hơn thực tế) có độ lệch â
   assert.equal(s.overall.eta.bias, -15);
   assert.equal(s.histogram.find((b) => b.key === "lt-10").count, 2);
 });
+
+test("summarize: đếm số ca mô phỏng để màn hình cảnh báo", () => {
+  const s = summarize([row(1), row(2, { simulated: true }), row(3, { simulated: true })]);
+  assert.equal(s.simulated, 2);
+  assert.equal(summarize([row(1)]).simulated, 0);
+});

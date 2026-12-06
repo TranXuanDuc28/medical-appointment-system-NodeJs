@@ -4,6 +4,7 @@
  * Nguyên tắc: AI chỉ là tối ưu hoá, không phải điều kiện. Mọi lỗi (AI tắt, quá hạn, ngắt mạch, dữ liệu sai) đều trả về
  * Map rỗng để ETA quay về trung bình lịch sử của bác sĩ – hàng đợi luôn hoạt động.
  */
+const logger = require("../../utils/logger");
 const db = require("../../models/index");
 const { getClient, AiUnavailableError, AiRequestError } = require("./aiClient");
 
@@ -103,7 +104,7 @@ const predictDurations = async (tickets, ctx, client = getClient()) => {
     });
     return out;
   } catch (e) {
-    if (!(e instanceof AiUnavailableError) && !(e instanceof AiRequestError)) console.error("[AI] lỗi không mong đợi khi dự đoán:", e.message);
+    if (!(e instanceof AiUnavailableError) && !(e instanceof AiRequestError)) logger.error("[AI] lỗi không mong đợi khi dự đoán:", e.message);
     return new Map(); // dự phòng: ETA dùng trung bình lịch sử
   }
 };

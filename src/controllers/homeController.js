@@ -1,3 +1,4 @@
+const logger = require("../utils/logger");
 import db from '../models/index'
 import user from '../models/user';
 import CRUDServices from '../services/CRUDServices'
@@ -10,7 +11,7 @@ let getHomePage = async (req, res) =>{
             }
         );
     } catch (e) {
-        console.log(e)
+        logger.info(e)
         
     }
     

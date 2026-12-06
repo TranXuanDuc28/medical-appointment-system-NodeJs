@@ -122,7 +122,9 @@ const summarize = (rows, { sampleLimit = 80 } = {}) => {
   const samples = [...rows].sort((a, b) => b.id - a.id).slice(0, sampleLimit)
     .map((r) => ({ eta: round1(r.eta), actual: round1(r.actual), ahead: r.ahead }));
 
-  return { overall, byDay, byBasis, byAhead, byDoctor, histogram, samples };
+  // Dòng do scripts/seed-sim-metrics.js sinh ra (đánh dấu features.simulated): báo để màn hình cảnh báo, không lẫn với số đo thật
+  const simulated = rows.filter((r) => r.simulated).length;
+  return { overall, simulated, byDay, byBasis, byAhead, byDoctor, histogram, samples };
 };
 
 /** Đọc các ca đã khám xong trong khoảng ngày có đủ ETA lúc vào hàng + thời gian chờ thực tế. */
@@ -144,7 +146,7 @@ const loadRows = async (from, to) => {
         id: Number(r.id), date: r.date, doctorId: Number(r.doctorId),
         eta: num(r.eta), actual: num(r.actual),
         baseline: num(f.baseline_wait_min), const15: num(f.const15_wait_min),
-        basis: f.basis || null, ahead: num(f.ahead_count),
+        basis: f.basis || null, ahead: num(f.ahead_count), simulated: f.simulated === true,
       };
     })
     .filter((r) => r.eta !== null && r.actual !== null);

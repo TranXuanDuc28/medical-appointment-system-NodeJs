@@ -4,6 +4,7 @@
  * - Mỗi lần refresh: token cũ bị thu hồi, cấp token mới (rotation).
  * - Dùng lại token đã thu hồi (reuse) => coi như bị đánh cắp: thu hồi toàn bộ phiên của user.
  */
+const logger = require("../utils/logger");
 const crypto = require("crypto");
 const db = require("../models/index");
 const JWT = require("../middleware/JWTaction");
@@ -50,7 +51,7 @@ const rotateRefreshToken = async (refreshToken, req) => {
   if (row.revokedAt) {
     // Token đã dùng/thu hồi mà vẫn được gửi lại -> nghi bị đánh cắp
     await rbac.revokeAllRefreshTokens(row.userId);
-    console.warn(`[Auth] Phát hiện dùng lại refresh token của user ${row.userId}, đã thu hồi mọi phiên`);
+    logger.warn(`[Auth] Phát hiện dùng lại refresh token của user ${row.userId}, đã thu hồi mọi phiên`);
     return { ok: false, status: 401, message: "Phiên đăng nhập không còn hợp lệ, vui lòng đăng nhập lại!" };
   }
 
@@ -72,7 +73,7 @@ const revokeRefreshToken = async (refreshToken) => {
   try {
     await RT().update({ revokedAt: new Date() }, { where: { tokenHash: sha256(refreshToken), revokedAt: null } });
   } catch (e) {
-    console.error("[Auth] revokeRefreshToken:", e.message);
+    logger.error("[Auth] revokeRefreshToken:", e.message);
   }
 };
 

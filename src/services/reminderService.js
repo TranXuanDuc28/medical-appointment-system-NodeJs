@@ -4,6 +4,7 @@
  *  - Cảnh báo "sắp đến lượt" khi trước mình còn <= N người (kích hoạt từ sự kiện hàng đợi).
  * Mọi thông báo có dedupeKey nên quét lặp / retry không gửi trùng.
  */
+const logger = require("../utils/logger");
 const { Op } = require("sequelize");
 const db = require("../models/index");
 const { notify } = require("./notificationService");
@@ -109,7 +110,7 @@ const scanDueReminders = async (now = new Date()) => {
         if (res.sent) sent++;
         else duplicates++;
       } catch (e) {
-        console.error(`[Reminder] gửi nhắc booking ${b.id} lỗi:`, e.message);
+        logger.error(`[Reminder] gửi nhắc booking ${b.id} lỗi:`, e.message);
       }
     }
   }
@@ -147,7 +148,7 @@ const handleQueueChange = async (p, tickets) => {
       });
       if (res.sent) sent++;
     } catch (e) {
-      console.error(`[Reminder] cảnh báo vé ${ticket.id} lỗi:`, e.message);
+      logger.error(`[Reminder] cảnh báo vé ${ticket.id} lỗi:`, e.message);
     }
   }
   return { sent };

@@ -12,6 +12,7 @@
  *   - DOCTOR_QUEUE_UPDATED {doctorId}                  nhắc bảng bác sĩ tải lại
  *   - QUEUE_TICKET_UPDATED {ticket}                    vé của bệnh nhân (vị trí + ETA) – tới user:<id>
  */
+const logger = require("../utils/logger");
 const { bus, CHANGED } = require("../utils/queueBus");
 const queue = require("../services/queue/queueService");
 
@@ -82,12 +83,12 @@ const registerQueueBroadcast = (io) => {
     const batch = pending.get(key);
     pending.delete(key);
     if (!batch) return;
-    broadcastBatch(io, batch).catch((e) => console.error("[QueueSocket] broadcast lỗi:", e.message));
+    broadcastBatch(io, batch).catch((e) => logger.error("[QueueSocket] broadcast lỗi:", e.message));
   };
 
   bus.on(CHANGED, (p) => {
     if (p.called || BATCH_MS === 0) {
-      broadcastNow(io, p).catch((e) => console.error("[QueueSocket] broadcast lỗi:", e.message));
+      broadcastNow(io, p).catch((e) => logger.error("[QueueSocket] broadcast lỗi:", e.message));
       return;
     }
     const key = `${p.doctorId}:${p.ticketDate}`;
